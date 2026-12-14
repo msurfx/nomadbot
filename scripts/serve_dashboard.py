@@ -211,7 +211,30 @@ DASHBOARD = _HTML_ROOT / "index.html"
 ABOUT = _HTML_ROOT / "about.html"
 PORT = 8787
 
-COINGECKO = "https://api.coingecko.com/api/v3"
+# CoinGecko: free public API by default. If COINGECKO_API_KEY is set in the
+# env (e.g. the hackathon Analyst key), swap to the Pro host and auth header
+# automatically — no code change needed on key arrival. Supports both the
+# Analyst/Pro key ("x-cg-pro-api-key") and the Demo key ("x-cg-demo-api-key"):
+# set COINGECKO_PLAN to "demo" to use the demo auth header instead.
+_CG_KEY = os.environ.get("COINGECKO_API_KEY", "").strip()
+_CG_PLAN = os.environ.get("COINGECKO_PLAN", "pro").strip().lower()
+if _CG_KEY and _CG_PLAN != "demo":
+    COINGECKO = "https://pro-api.coingecko.com/api/v3"
+    _CG_HEADERS = {"x-cg-pro-api-key": _CG_KEY}
+elif _CG_KEY:
+    COINGECKO = "https://api.coingecko.com/api/v3"
+    _CG_HEADERS = {"x-cg-demo-api-key": _CG_KEY}
+else:
+    COINGECKO = "https://api.coingecko.com/api/v3"
+    _CG_HEADERS = {}
+
+
+def _cg_get(path: str, params: dict | None = None, timeout: int = 10):
+    """CoinGecko GET with auto Pro/Demo/public routing based on env."""
+    return requests.get(f"{COINGECKO}{path}", params=params or {},
+                        headers=_CG_HEADERS, timeout=timeout)
+
+
 COINGECKO_IDS = {
     "SOL/USD": "solana",
     "BTC/USD": "bitcoin",
@@ -295,10 +318,9 @@ def cached(key: str, ttl: float, fetch):
 
 def fetch_prices() -> dict:
     ids = ",".join(COINGECKO_IDS.values())
-    r = requests.get(
-        f"{COINGECKO}/simple/price",
+    r = _cg_get(
+        "/simple/price",
         params={"ids": ids, "vs_currencies": "usd", "include_24hr_change": "true"},
-        timeout=10,
     )
     r.raise_for_status()
     data = r.json()
@@ -344,8 +366,8 @@ def fetch_candles_cg(symbol: str, tf: str) -> list[dict]:
     cg_id = COINGECKO_IDS.get(symbol)
     if not cg_id:
         raise ValueError(f"unknown symbol {symbol}")
-    r = requests.get(
-        f"{COINGECKO}/coins/{cg_id}/ohlc",
+    r = _cg_get(
+        f"/coins/{cg_id}/ohlc",
         params={"vs_currency": "usd", "days": days},
         timeout=15,
     )
@@ -359,8 +381,8 @@ def fetch_candles_cg(symbol: str, tf: str) -> list[dict]:
 
     # Best-effort volume: /market_chart returns [[ms, usd_volume], ...]
     try:
-        rv = requests.get(
-            f"{COINGECKO}/coins/{cg_id}/market_chart",
+        rv = _cg_get(
+            f"/coins/{cg_id}/market_chart",
             params={"vs_currency": "usd", "days": days},
             timeout=15,
         )
