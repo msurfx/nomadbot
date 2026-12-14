@@ -614,6 +614,163 @@ def scan_opportunities(
     return firing, watching
 
 
+def backtest_strategy(
+    candles: list[dict],
+    period: int = 20,
+    std_mult: float = 2.0,
+    long_threshold: float = 0.15,
+    short_threshold: float = 0.85,
+    max_hold_bars: int = 24,
+    starting_equity: float = 10000.0,
+    risk_per_trade_pct: float = 5.0,
+) -> dict:
+    """Walk candles bar-by-bar, apply the LIVE strategy (Bollinger %B
+    mean-reversion), record every paper trade. TP = mid-band, SL = band-edge.
+    Exits on TP hit, SL hit, reverse signal, or max_hold_bars timeout.
+
+    Returns trades + per-trade equity curve + summary stats. Honest to the
+    scan_opportunities logic used live — no cherry-picking."""
+    if len(candles) < period + 2:
+        return {"trades": [], "equity_curve": [], "stats": {}}
+
+    trades: list[dict] = []
+    equity = starting_equity
+    equity_curve: list[dict] = [{"time": candles[period]["time"], "equity": equity}]
+    position: dict | None = None
+
+    for i in range(period, len(candles) - 1):
+        # Build %B using the prior `period` closes
+        window = candles[i - period + 1 : i + 1]
+        closes = [c["close"] for c in window]
+        mean = sum(closes) / period
+        var = sum((c - mean) ** 2 for c in closes) / period
+        std = var ** 0.5
+        if std == 0:
+            continue
+        upper = mean + std_mult * std
+        lower = mean - std_mult * std
+        close = closes[-1]
+        pct_b = (close - lower) / (upper - lower)
+
+        bar = candles[i]
+        nxt = candles[i + 1]  # next bar is where we fill TP/SL
+
+        if position:
+            position["bars_held"] += 1
+            hit_tp = hit_sl = reverse = timeout = False
+
+            if position["side"] == "long":
+                if nxt["high"] >= position["tp"]:
+                    hit_tp, exit_price = True, position["tp"]
+                elif nxt["low"] <= position["sl"]:
+                    hit_sl, exit_price = True, position["sl"]
+                elif pct_b >= short_threshold:
+                    reverse, exit_price = True, nxt["open"]
+                elif position["bars_held"] >= max_hold_bars:
+                    timeout, exit_price = True, nxt["open"]
+                else:
+                    exit_price = None
+            else:  # short
+                if nxt["low"] <= position["tp"]:
+                    hit_tp, exit_price = True, position["tp"]
+                elif nxt["high"] >= position["sl"]:
+                    hit_sl, exit_price = True, position["sl"]
+                elif pct_b <= long_threshold:
+                    reverse, exit_price = True, nxt["open"]
+                elif position["bars_held"] >= max_hold_bars:
+                    timeout, exit_price = True, nxt["open"]
+                else:
+                    exit_price = None
+
+            if exit_price is not None:
+                direction = 1 if position["side"] == "long" else -1
+                pnl_pct = direction * (exit_price - position["entry"]) / position["entry"]
+                pnl_usd = position["size_usd"] * pnl_pct
+                equity += pnl_usd
+                outcome = ("TP" if hit_tp else "SL" if hit_sl
+                           else "Reverse" if reverse else "Timeout")
+                trades.append({
+                    "entry_time": position["entry_time"],
+                    "exit_time": nxt["time"],
+                    "side": position["side"],
+                    "entry": round(position["entry"], 4),
+                    "exit": round(exit_price, 4),
+                    "tp": round(position["tp"], 4),
+                    "sl": round(position["sl"], 4),
+                    "pnl_pct": round(pnl_pct * 100, 3),
+                    "pnl_usd": round(pnl_usd, 2),
+                    "outcome": outcome,
+                    "win": pnl_pct > 0,
+                    "bars_held": position["bars_held"],
+                    "size_usd": round(position["size_usd"], 2),
+                })
+                equity_curve.append({"time": nxt["time"], "equity": round(equity, 2)})
+                position = None
+
+        # New entry only if flat
+        if not position:
+            side = None
+            if pct_b <= long_threshold:
+                side = "long"
+            elif pct_b >= short_threshold:
+                side = "short"
+            if side:
+                entry = nxt["open"]  # fill next bar's open (realistic)
+                size_usd = equity * risk_per_trade_pct / 100.0
+                if side == "long":
+                    tp = mean
+                    sl = lower - (mean - lower) * 0.25  # just below band
+                else:
+                    tp = mean
+                    sl = upper + (upper - mean) * 0.25
+                position = {
+                    "side": side, "entry": entry, "tp": tp, "sl": sl,
+                    "size_usd": size_usd, "entry_time": nxt["time"],
+                    "bars_held": 0,
+                }
+
+    # Stats
+    if trades:
+        wins = [t for t in trades if t["win"]]
+        losses = [t for t in trades if not t["win"]]
+        total_pnl_pct = (equity - starting_equity) / starting_equity * 100
+        # Current streak
+        streak = 0
+        streak_kind = None
+        for t in reversed(trades):
+            kind = "W" if t["win"] else "L"
+            if streak_kind is None:
+                streak_kind = kind
+                streak = 1
+            elif kind == streak_kind:
+                streak += 1
+            else:
+                break
+        stats = {
+            "total_trades": len(trades),
+            "wins": len(wins),
+            "losses": len(losses),
+            "win_rate": round(len(wins) / len(trades) * 100, 1),
+            "total_pnl_pct": round(total_pnl_pct, 2),
+            "total_pnl_usd": round(equity - starting_equity, 2),
+            "best_pct": round(max(t["pnl_pct"] for t in trades), 3),
+            "worst_pct": round(min(t["pnl_pct"] for t in trades), 3),
+            "avg_pct": round(sum(t["pnl_pct"] for t in trades) / len(trades), 3),
+            "streak": streak,
+            "streak_kind": streak_kind,
+            "equity_final": round(equity, 2),
+            "equity_start": starting_equity,
+        }
+    else:
+        stats = {"total_trades": 0}
+
+    return {
+        "trades": trades,
+        "equity_curve": equity_curve,
+        "stats": stats,
+    }
+
+
 def get_wallet(pubkey: str) -> dict:
     # SOL balance (lamports -> SOL)
     bal = rpc_call("getBalance", [pubkey])
@@ -718,6 +875,28 @@ class Handler(BaseHTTPRequestHandler):
                     body = json.dumps(fetch_news()).encode()
                 else:
                     body = cached("news", ttl=90.0, fetch=lambda: json.dumps(fetch_news()).encode())
+                self._send(200, body, "application/json")
+            except Exception as e:
+                self._json(500, {"error": str(e)})
+            return
+
+        if path == "/api/backtest":
+            sym = qs.get("symbol", ["SOL"])[0].upper()
+            tf = qs.get("tf", ["1h"])[0].lower()
+            days = int(qs.get("days", ["14"])[0])
+            key = f"backtest:{sym}:{tf}:{days}"
+            try:
+                def _run():
+                    candles = fetch_candles(f"{sym}/USD", tf)
+                    # Trim to requested days (candles come back as full history)
+                    cutoff = int(time.time()) - days * 86400
+                    candles = [c for c in candles if c["time"] >= cutoff]
+                    result = backtest_strategy(candles)
+                    result["symbol"] = sym
+                    result["timeframe"] = tf
+                    result["days"] = days
+                    return json.dumps(result).encode()
+                body = cached(key, ttl=120.0, fetch=_run)
                 self._send(200, body, "application/json")
             except Exception as e:
                 self._json(500, {"error": str(e)})

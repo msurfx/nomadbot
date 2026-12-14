@@ -1334,6 +1334,7 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
           <path d="M2 26 L9 14 L14 22 L18 7 L22 18 L28 11 L30 26 Z" fill="url(#solgrad)"/>
         </svg>
         <span class="brand-name">Nomad <span class="bot">bot</span></span>
+        <span class="mode-chip" id="mode-chip" data-mode="paper" title="Click to see mode details">DEMO · PAPER</span>
       </div>
       <div class="brand-tag">Trade while you travel · Solana native · <a href="/about" style="color: inherit; text-decoration: none; border-bottom: 1px solid currentColor;">About</a></div>
     </div>
@@ -1586,6 +1587,42 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
             <tbody id="pos-tbody"></tbody>
           </table>
           <div id="pos-empty" class="pos-empty">No open positions. Arm one from an alert, or configure in Open Trade.</div>
+        </div>
+      </div>
+
+      <!-- Trading History (backtest-seeded, honest to the live strategy) -->
+      <div class="panel" data-panel-id="history" data-section="trade">
+        <div class="panel-header">
+          <div class="panel-head">
+            <div class="panel-kicker k-live">Trading History</div>
+            <div class="panel-title">What the strategy would have earned</div>
+            <div class="panel-desc">Backtest of the live BB mean-reversion strategy against real candles. Live trades will append here once wallet is connected.</div>
+          </div>
+          <div class="panel-meta">
+            <span id="hist-pnl-total">—</span><br>
+            <span style="font-size:10px; color:var(--text-faint); letter-spacing:0.1em; text-transform:uppercase;">14d · SOL+BTC · 1h</span>
+          </div>
+        </div>
+        <div class="hist-stats" id="hist-stats">
+          <div class="hist-stat"><div class="hs-k">Trades</div><div class="hs-v" id="hs-trades">—</div></div>
+          <div class="hist-stat"><div class="hs-k">Win rate</div><div class="hs-v" id="hs-winrate">—</div></div>
+          <div class="hist-stat"><div class="hs-k">Avg trade</div><div class="hs-v" id="hs-avg">—</div></div>
+          <div class="hist-stat"><div class="hs-k">Best</div><div class="hs-v hs-up" id="hs-best">—</div></div>
+          <div class="hist-stat"><div class="hs-k">Worst</div><div class="hs-v hs-down" id="hs-worst">—</div></div>
+          <div class="hist-stat"><div class="hs-k">Streak</div><div class="hs-v" id="hs-streak">—</div></div>
+        </div>
+        <div class="hist-equity">
+          <svg id="hist-equity-svg" viewBox="0 0 800 80" preserveAspectRatio="none" aria-label="Equity curve"></svg>
+          <div class="hist-equity-meta"><span id="hist-equity-start">$10,000</span><span id="hist-equity-end">—</span></div>
+        </div>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr><th>Time</th><th>Mkt</th><th>Side</th><th>Entry</th><th>Exit</th><th style="text-align:right;">P&amp;L</th><th>Why</th></tr>
+            </thead>
+            <tbody id="hist-tbody"></tbody>
+          </table>
+          <div id="hist-empty" class="pos-empty">Loading backtest…</div>
         </div>
       </div>
 
@@ -3633,5 +3670,262 @@ updatePositionsHeader();
       nav.querySelectorAll('.m-tab').forEach(t => t.classList.toggle('active', t.dataset.view === 'news'));
     }
   } catch (e) {}
+})();
+</script>
+
+<!-- ============================================================ -->
+<!-- Mode chip + Trading History panel                             -->
+<!-- ============================================================ -->
+<style>
+  /* Mode chip in brand row */
+  .mode-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px; margin-left: 10px;
+    font-size: 10px; font-weight: 700;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    border-radius: 999px; cursor: default;
+    vertical-align: middle;
+  }
+  .mode-chip[data-mode="paper"] {
+    background: rgba(245, 158, 11, 0.14);
+    color: #f59e0b;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+  .mode-chip[data-mode="live-assisted"] {
+    background: rgba(34, 211, 238, 0.14);
+    color: #22d3ee;
+    border: 1px solid rgba(34, 211, 238, 0.35);
+  }
+  .mode-chip[data-mode="live-auto"] {
+    background: rgba(34, 197, 94, 0.14);
+    color: #22c55e;
+    border: 1px solid rgba(34, 197, 94, 0.35);
+    animation: mode-pulse 2.4s ease-in-out infinite;
+  }
+  @keyframes mode-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5); }
+    50%      { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0.0); }
+  }
+
+  /* Trading History stats row */
+  .hist-stats {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 8px;
+    margin: 4px 0 14px;
+  }
+  .hist-stat {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .hs-k {
+    font-size: 10px; letter-spacing: 0.1em;
+    text-transform: uppercase; color: var(--text-faint);
+    margin-bottom: 4px;
+  }
+  .hs-v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .hs-up   { color: #22c55e; }
+  .hs-down { color: #ef4444; }
+
+  /* Equity sparkline */
+  .hist-equity {
+    margin: 0 0 14px;
+    background: rgba(255,255,255,0.02);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .hist-equity svg { width: 100%; height: 72px; display: block; }
+  .hist-equity-meta {
+    display: flex; justify-content: space-between;
+    font-size: 10px; color: var(--text-faint);
+    letter-spacing: 0.08em; text-transform: uppercase;
+    margin-top: 4px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Trade list rows */
+  .hist-row td {
+    padding: 8px 10px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hist-row .tag {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .hist-row .tag.long  { background: rgba(34,197,94,0.14); color: #22c55e; }
+  .hist-row .tag.short { background: rgba(239,68,68,0.14); color: #ef4444; }
+  .hist-row .tag.tp       { background: rgba(34,197,94,0.14);  color: #22c55e; }
+  .hist-row .tag.sl       { background: rgba(239,68,68,0.14);  color: #ef4444; }
+  .hist-row .tag.reverse  { background: rgba(245,158,11,0.14); color: #f59e0b; }
+  .hist-row .tag.timeout  { background: rgba(148,163,184,0.14); color: #94a3b8; }
+  .hist-row .pos { color: #22c55e; }
+  .hist-row .neg { color: #ef4444; }
+
+  @media (max-width: 1024px) {
+    .hist-stats { grid-template-columns: repeat(3, 1fr); }
+  }
+</style>
+
+<script>
+(function initTradingHistory() {
+  const fmtTime = (unix) => {
+    const d = new Date(unix * 1000);
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) +
+           ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+  const fmtPct = (v) => (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+  const fmtUsd = (v) => (v > 0 ? '+$' : v < 0 ? '-$' : '$') + Math.abs(v).toFixed(2);
+
+  async function loadBacktest(sym) {
+    const r = await fetch(`/api/backtest?symbol=${sym}&days=14&tf=1h`);
+    if (!r.ok) throw new Error('backtest ' + sym + ' failed: ' + r.status);
+    return r.json();
+  }
+
+  function mergeResults(results) {
+    const allTrades = [];
+    let equityStart = null;
+    for (const r of results) {
+      if (!r.trades) continue;
+      for (const t of r.trades) {
+        allTrades.push({ ...t, symbol: r.symbol });
+      }
+      if (equityStart === null) equityStart = r.stats?.equity_start ?? 10000;
+    }
+    allTrades.sort((a, b) => a.entry_time - b.entry_time);
+
+    // Rebuild a combined equity curve
+    let eq = equityStart ?? 10000;
+    const curve = [{ time: allTrades[0]?.entry_time || Date.now() / 1000, equity: eq }];
+    for (const t of allTrades) {
+      eq += t.pnl_usd;
+      curve.push({ time: t.exit_time, equity: Math.round(eq * 100) / 100 });
+    }
+    return { trades: allTrades, equityCurve: curve, equityStart: equityStart ?? 10000, equityEnd: eq };
+  }
+
+  function computeStats(merged) {
+    const { trades, equityStart, equityEnd } = merged;
+    if (!trades.length) return null;
+    const wins = trades.filter(t => t.win);
+    const losses = trades.filter(t => !t.win);
+    let streakKind = null, streak = 0;
+    for (let i = trades.length - 1; i >= 0; i--) {
+      const k = trades[i].win ? 'W' : 'L';
+      if (streakKind === null) { streakKind = k; streak = 1; }
+      else if (k === streakKind) streak++;
+      else break;
+    }
+    return {
+      total: trades.length,
+      wins: wins.length,
+      losses: losses.length,
+      winRate: wins.length / trades.length * 100,
+      avgPct: trades.reduce((a, t) => a + t.pnl_pct, 0) / trades.length,
+      best: Math.max(...trades.map(t => t.pnl_pct)),
+      worst: Math.min(...trades.map(t => t.pnl_pct)),
+      totalPnlPct: (equityEnd - equityStart) / equityStart * 100,
+      totalPnlUsd: equityEnd - equityStart,
+      streak, streakKind,
+    };
+  }
+
+  function renderStats(stats) {
+    const el = (id) => document.getElementById(id);
+    if (!stats) {
+      el('hist-empty').textContent = 'No trades fired in the backtest window.';
+      return;
+    }
+    el('hist-trades').textContent = stats.total;
+    el('hist-winrate').textContent = stats.winRate.toFixed(0) + '%';
+    el('hist-avg').textContent = fmtPct(stats.avgPct);
+    el('hist-best').textContent = fmtPct(stats.best);
+    el('hist-worst').textContent = fmtPct(stats.worst);
+    el('hist-streak').textContent = stats.streak + ' ' + stats.streakKind;
+    const pnlEl = el('hist-pnl-total');
+    pnlEl.textContent = fmtUsd(stats.totalPnlUsd) + ' · ' + fmtPct(stats.totalPnlPct);
+    pnlEl.style.color = stats.totalPnlUsd >= 0 ? '#22c55e' : '#ef4444';
+    pnlEl.style.fontSize = '20px';
+    pnlEl.style.fontWeight = '600';
+  }
+
+  function renderEquitySvg(curve) {
+    const svg = document.getElementById('hist-equity-svg');
+    if (!svg || curve.length < 2) return;
+    const W = 800, H = 80, pad = 4;
+    const equities = curve.map(p => p.equity);
+    const minE = Math.min(...equities), maxE = Math.max(...equities);
+    const range = Math.max(maxE - minE, 1);
+    const xs = curve.map((_, i) => pad + (W - 2 * pad) * (i / (curve.length - 1)));
+    const ys = curve.map(p => H - pad - ((p.equity - minE) / range) * (H - 2 * pad));
+    const path = xs.map((x, i) => (i === 0 ? 'M' : 'L') + x.toFixed(1) + ',' + ys[i].toFixed(1)).join(' ');
+    const fillPath = path + ` L${xs[xs.length - 1].toFixed(1)},${H - pad} L${xs[0].toFixed(1)},${H - pad} Z`;
+    const endPos = curve[curve.length - 1].equity;
+    const color = endPos >= curve[0].equity ? '#22c55e' : '#ef4444';
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="eqfill" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stop-color="${color}" stop-opacity="0.3"/>
+          <stop offset="1" stop-color="${color}" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path d="${fillPath}" fill="url(#eqfill)"/>
+      <path d="${path}" stroke="${color}" stroke-width="1.5" fill="none"/>
+    `;
+    document.getElementById('hist-equity-start').textContent = '$' + curve[0].equity.toLocaleString();
+    document.getElementById('hist-equity-end').textContent = '$' + Math.round(endPos).toLocaleString();
+  }
+
+  function renderTrades(trades) {
+    const tbody = document.getElementById('hist-tbody');
+    const empty = document.getElementById('hist-empty');
+    if (!trades.length) {
+      tbody.innerHTML = '';
+      empty.style.display = 'block';
+      return;
+    }
+    empty.style.display = 'none';
+    const rows = trades.slice(-25).reverse().map(t => `
+      <tr class="hist-row">
+        <td>${fmtTime(t.exit_time)}</td>
+        <td>${t.symbol}</td>
+        <td><span class="tag ${t.side}">${t.side}</span></td>
+        <td>$${t.entry}</td>
+        <td>$${t.exit}</td>
+        <td style="text-align:right;" class="${t.pnl_pct >= 0 ? 'pos' : 'neg'}">${fmtPct(t.pnl_pct)}</td>
+        <td><span class="tag ${t.outcome.toLowerCase()}">${t.outcome}</span></td>
+      </tr>
+    `).join('');
+    tbody.innerHTML = rows;
+  }
+
+  async function run() {
+    try {
+      const [sol, btc] = await Promise.all([
+        loadBacktest('SOL').catch(() => ({ trades: [], stats: {}, symbol: 'SOL' })),
+        loadBacktest('BTC').catch(() => ({ trades: [], stats: {}, symbol: 'BTC' })),
+      ]);
+      const merged = mergeResults([sol, btc]);
+      const stats = computeStats(merged);
+      renderStats(stats);
+      renderEquitySvg(merged.equityCurve);
+      renderTrades(merged.trades);
+    } catch (e) {
+      document.getElementById('hist-empty').textContent = 'Backtest failed: ' + e.message;
+      console.error('[history]', e);
+    }
+  }
+
+  run();
+  setInterval(run, 120000);
 })();
 </script>
