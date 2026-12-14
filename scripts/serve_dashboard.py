@@ -719,10 +719,20 @@ def backtest_strategy(
                 size_usd = equity * risk_per_trade_pct / 100.0
                 if side == "long":
                     tp = mean
-                    sl = lower - (mean - lower) * 0.25  # just below band
+                    # SL must ALWAYS be below entry. Use band-edge as the
+                    # preferred stop, but floor it at 0.3% below entry so a
+                    # gap-down open can't invert it into a profit target.
+                    sl = min(lower - (mean - lower) * 0.25, entry * 0.997)
+                    # Skip entry if TP isn't above entry (reward < 0)
+                    if tp <= entry:
+                        position = None
+                        continue
                 else:
                     tp = mean
-                    sl = upper + (upper - mean) * 0.25
+                    sl = max(upper + (upper - mean) * 0.25, entry * 1.003)
+                    if tp >= entry:
+                        position = None
+                        continue
                 position = {
                     "side": side, "entry": entry, "tp": tp, "sl": sl,
                     "size_usd": size_usd, "entry_time": nxt["time"],
