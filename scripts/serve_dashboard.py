@@ -781,6 +781,85 @@ def backtest_strategy(
     }
 
 
+# ----- Reader mode (in-app article extraction, no new deps) -----
+# Not a full Readability port — a pragmatic heuristic that works for the
+# four RSS sources (Decrypt, Cointelegraph, The Defiant, The Block).
+
+_READER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"
+_READER_HOST_ALLOW = ("decrypt.co", "cointelegraph.com", "thedefiant.io",
+                       "theblock.co", "coindesk.com")
+
+_RE_SCRIPT = re.compile(r"<script\b[^>]*>.*?</script>", re.I | re.S)
+_RE_STYLE  = re.compile(r"<style\b[^>]*>.*?</style>",  re.I | re.S)
+_RE_NAV    = re.compile(r"<(nav|header|footer|aside|form|iframe|noscript|button|svg)\b[^>]*>.*?</\1>", re.I | re.S)
+_RE_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_RE_ARTICLE = re.compile(r"<article\b[^>]*>(.*?)</article>", re.I | re.S)
+_RE_MAIN    = re.compile(r"<main\b[^>]*>(.*?)</main>",       re.I | re.S)
+_RE_BODY    = re.compile(r"<body\b[^>]*>(.*?)</body>",       re.I | re.S)
+_RE_PARA    = re.compile(r"<p\b[^>]*>(.*?)</p>", re.I | re.S)
+_RE_TAG_KEEP = re.compile(r"</?(p|br|h2|h3|strong|em|a|blockquote|ul|ol|li|img)\b", re.I)
+
+
+def _reader_sanitize(html: str) -> str:
+    """Strip dangerous tags, keep content-bearing ones."""
+    # Remove whole blocks
+    html = _RE_COMMENT.sub("", html)
+    html = _RE_SCRIPT.sub("", html)
+    html = _RE_STYLE.sub("", html)
+    html = _RE_NAV.sub("", html)
+    # Strip every tag we don't keep, leaving its inner text
+    out = []
+    i = 0
+    while i < len(html):
+        lt = html.find("<", i)
+        if lt == -1:
+            out.append(html[i:])
+            break
+        out.append(html[i:lt])
+        gt = html.find(">", lt + 1)
+        if gt == -1:
+            break
+        tag = html[lt:gt + 1]
+        if _RE_TAG_KEEP.match(tag):
+            # Remove inline event handlers and style attrs
+            tag = re.sub(r"\s(on\w+|style|class|id)=(['\"]).*?\2", "", tag, flags=re.I)
+            out.append(tag)
+        i = gt + 1
+    text = "".join(out)
+    # Collapse whitespace
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def extract_article(url: str) -> dict:
+    """Fetch URL and extract the main article HTML. Allow-listed hosts only."""
+    from urllib.parse import urlparse
+    host = urlparse(url).hostname or ""
+    if not any(host.endswith(h) for h in _READER_HOST_ALLOW):
+        return {"html": None, "error": f"host not allowed: {host}"}
+    try:
+        r = requests.get(url, timeout=10, headers={"User-Agent": _READER_UA})
+        r.raise_for_status()
+    except Exception as e:
+        return {"html": None, "error": str(e)}
+    raw = r.text
+
+    # Prefer <article>, then <main>, then paragraph aggregation
+    m = _RE_ARTICLE.search(raw) or _RE_MAIN.search(raw) or _RE_BODY.search(raw)
+    region = m.group(1) if m else raw
+
+    cleaned = _reader_sanitize(region)
+    # Must have at least a few paragraphs of text to be useful
+    paras = _RE_PARA.findall(cleaned)
+    if len(paras) < 2:
+        # Fallback: gather every <p> in the whole doc
+        paras = _RE_PARA.findall(_reader_sanitize(raw))
+        if len(paras) < 2:
+            return {"html": None, "error": "no article body found"}
+        cleaned = "\n\n".join(f"<p>{p.strip()}</p>" for p in paras)
+    return {"html": cleaned, "source_host": host}
+
+
 def get_wallet(pubkey: str) -> dict:
     # SOL balance (lamports -> SOL)
     bal = rpc_call("getBalance", [pubkey])
@@ -885,6 +964,22 @@ class Handler(BaseHTTPRequestHandler):
                     body = json.dumps(fetch_news()).encode()
                 else:
                     body = cached("news", ttl=90.0, fetch=lambda: json.dumps(fetch_news()).encode())
+                self._send(200, body, "application/json")
+            except Exception as e:
+                self._json(500, {"error": str(e)})
+            return
+
+        if path == "/api/article":
+            url = qs.get("url", [""])[0]
+            if not url:
+                self._json(400, {"error": "url parameter required"})
+                return
+            try:
+                # Cache keyed by URL since article content is static
+                import hashlib
+                key = "article:" + hashlib.sha1(url.encode()).hexdigest()[:16]
+                body = cached(key, ttl=3600.0,
+                              fetch=lambda: json.dumps(extract_article(url)).encode())
                 self._send(200, body, "application/json")
             except Exception as e:
                 self._json(500, {"error": str(e)})

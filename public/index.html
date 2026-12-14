@@ -1590,42 +1590,6 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
         </div>
       </div>
 
-      <!-- Trading History (backtest-seeded, honest to the live strategy) -->
-      <div class="panel" data-panel-id="history" data-section="trade">
-        <div class="panel-header">
-          <div class="panel-head">
-            <div class="panel-kicker k-live">Trading History</div>
-            <div class="panel-title">What the strategy would have earned</div>
-            <div class="panel-desc">Backtest of the live BB mean-reversion strategy against real candles. Live trades will append here once wallet is connected.</div>
-          </div>
-          <div class="panel-meta">
-            <span id="hist-pnl-total">—</span><br>
-            <span style="font-size:10px; color:var(--text-faint); letter-spacing:0.1em; text-transform:uppercase;">14d · SOL+BTC · 1h</span>
-          </div>
-        </div>
-        <div class="hist-stats" id="hist-stats">
-          <div class="hist-stat"><div class="hs-k">Trades</div><div class="hs-v" id="hs-trades">—</div></div>
-          <div class="hist-stat"><div class="hs-k">Win rate</div><div class="hs-v" id="hs-winrate">—</div></div>
-          <div class="hist-stat"><div class="hs-k">Avg trade</div><div class="hs-v" id="hs-avg">—</div></div>
-          <div class="hist-stat"><div class="hs-k">Best</div><div class="hs-v hs-up" id="hs-best">—</div></div>
-          <div class="hist-stat"><div class="hs-k">Worst</div><div class="hs-v hs-down" id="hs-worst">—</div></div>
-          <div class="hist-stat"><div class="hs-k">Streak</div><div class="hs-v" id="hs-streak">—</div></div>
-        </div>
-        <div class="hist-equity">
-          <svg id="hist-equity-svg" viewBox="0 0 800 80" preserveAspectRatio="none" aria-label="Equity curve"></svg>
-          <div class="hist-equity-meta"><span id="hist-equity-start">$10,000</span><span id="hist-equity-end">—</span></div>
-        </div>
-        <div class="tbl-wrap">
-          <table>
-            <thead>
-              <tr><th>Time</th><th>Mkt</th><th>Side</th><th>Entry</th><th>Exit</th><th style="text-align:right;">P&amp;L</th><th>Why</th></tr>
-            </thead>
-            <tbody id="hist-tbody"></tbody>
-          </table>
-          <div id="hist-empty" class="pos-empty">Loading backtest…</div>
-        </div>
-      </div>
-
       <!-- Signal feed -->
       <div class="panel" data-panel-id="signals" data-section="trade">
         <div class="panel-header">
@@ -1701,20 +1665,6 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
       </div>
 
       <!-- News feed -->
-      <div class="panel" data-panel-id="news" data-section="markets">
-        <div class="panel-header">
-          <div class="panel-head">
-            <div class="panel-kicker k-live">News</div>
-            <div class="panel-title">Market feed</div>
-            <div class="panel-desc">Live crypto headlines. Each article shows live prices for tokens it mentions. Updated every 90s.</div>
-          </div>
-          <div class="panel-meta"><span id="news-count">—</span> articles</div>
-        </div>
-        <div class="news-list" id="news-list">
-          <div class="news-empty">Loading news…</div>
-        </div>
-      </div>
-
       <!-- Strategies -->
       <div class="panel" data-panel-id="strategies" data-section="trade">
         <div class="panel-header">
@@ -1838,10 +1788,90 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
     </div>
   </section>
 
+  <!-- =========================================================== -->
+  <!-- LANDSCAPE ROW: Trading History (full width, below main grid)  -->
+  <!-- =========================================================== -->
+  <section class="landscape-row">
+    <div class="panel" data-panel-id="history" data-section="trade">
+      <div class="panel-header">
+        <div class="panel-head">
+          <div class="panel-kicker k-live">Trading History</div>
+          <div class="panel-title">What the strategy would have earned</div>
+          <div class="panel-desc">Backtest of the live Bollinger-band mean-reversion strategy against real SOL + BTC candles. Live trades append here once autonomous mode is on.</div>
+        </div>
+        <div class="panel-meta">
+          <span id="hist-pnl-total">—</span><br>
+          <span style="font-size:10px; color:var(--text-faint); letter-spacing:0.1em; text-transform:uppercase;">14d · SOL+BTC · 1h</span>
+        </div>
+      </div>
+      <div class="hist-stats" id="hist-stats">
+        <div class="hist-stat"><div class="hs-k">Trades</div><div class="hs-v" id="hs-trades">—</div></div>
+        <div class="hist-stat"><div class="hs-k">Win rate</div><div class="hs-v" id="hs-winrate">—</div></div>
+        <div class="hist-stat"><div class="hs-k">Avg trade</div><div class="hs-v" id="hs-avg">—</div></div>
+        <div class="hist-stat"><div class="hs-k">Best</div><div class="hs-v hs-up" id="hs-best">—</div></div>
+        <div class="hist-stat"><div class="hs-k">Worst</div><div class="hs-v hs-down" id="hs-worst">—</div></div>
+        <div class="hist-stat"><div class="hs-k">Streak</div><div class="hs-v" id="hs-streak">—</div></div>
+      </div>
+      <div class="hist-equity">
+        <svg id="hist-equity-svg" viewBox="0 0 800 80" preserveAspectRatio="none" aria-label="Equity curve"></svg>
+        <div class="hist-equity-meta"><span id="hist-equity-start">$10,000</span><span id="hist-equity-end">—</span></div>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead>
+            <tr><th>Time</th><th>Mkt</th><th>Side</th><th>Entry</th><th>Exit</th><th style="text-align:right;">P&amp;L</th><th>Why</th></tr>
+          </thead>
+          <tbody id="hist-tbody"></tbody>
+        </table>
+        <div id="hist-empty" class="pos-empty">Loading backtest…</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================== -->
+  <!-- LANDSCAPE ROW: News (full width, horizontal scroller)         -->
+  <!-- =========================================================== -->
+  <section class="landscape-row">
+    <div class="panel" data-panel-id="news" data-section="markets">
+      <div class="panel-header">
+        <div class="panel-head">
+          <div class="panel-kicker k-live">News</div>
+          <div class="panel-title">Market feed</div>
+          <div class="panel-desc">Live crypto headlines — tap a card to read inside Nomad Bot. Each shows live prices for tokens mentioned. Refreshes every 90s.</div>
+        </div>
+        <div class="panel-meta"><span id="news-count">—</span> articles</div>
+      </div>
+      <div class="news-strip" id="news-list">
+        <div class="news-empty">Loading news…</div>
+      </div>
+    </div>
+  </section>
+
   <div class="disc">
-    Illustrative interface mockup for Nomad Bot. Figures shown are examples, not live data. Automated trading on Solana perpetual futures carries risk of total capital loss; Nomad Bot's defaults prioritise capital preservation over return targets, and historical performance of any strategy does not guarantee future results.
+    Nomad Bot executes live trades on Solana through Jupiter when autonomous mode is enabled and a burner wallet is configured. Automated trading carries risk of total capital loss. Nomad Bot's defaults prioritise capital preservation over return targets; past strategy performance does not guarantee future results. CoinGecko supplies price and market data. See <a href="/about" style="color:inherit;">About</a> for safety practices.
   </div>
 </main>
+
+<!-- =========================================================== -->
+<!-- Article reader modal — opens in-app instead of source link     -->
+<!-- =========================================================== -->
+<div class="reader-overlay" id="reader-overlay" hidden>
+  <div class="reader-modal" role="dialog" aria-modal="true" aria-labelledby="reader-title">
+    <button class="reader-close" id="reader-close" type="button" aria-label="Close">×</button>
+    <div class="reader-head">
+      <div class="reader-source" id="reader-source">—</div>
+      <h1 class="reader-title" id="reader-title">—</h1>
+      <div class="reader-meta">
+        <span id="reader-date">—</span>
+        <a id="reader-source-link" href="#" target="_blank" rel="noopener">Open source ↗</a>
+      </div>
+    </div>
+    <img class="reader-image" id="reader-image" alt="" hidden>
+    <div class="reader-body" id="reader-body">
+      <div class="reader-loading">Loading article…</div>
+    </div>
+  </div>
+</div>
 
 <script>
 // --- Live prices (SOL, JUP, BTC, ETH, ZEC) via local /api/prices ---
@@ -3613,7 +3643,9 @@ updatePositionsHeader();
         return `<span class="news-tok ${cls}">${esc(t.symbol)} ${fmtPrice(t.price)} ${sign}${c.toFixed(1)}%</span>`;
       }).join('');
       return `
-        <a class="news-item" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">
+        <article class="news-item" data-url="${esc(a.url)}" data-title="${esc(a.title)}"
+                 data-source="${esc(a.source)}" data-date="${a.published_on || ''}"
+                 data-image="${esc(a.image || '')}" tabindex="0" role="button">
           <div class="news-thumb" ${img}></div>
           <div class="news-body">
             <div class="news-meta">
@@ -3624,9 +3656,17 @@ updatePositionsHeader();
             <div class="news-title">${esc(a.title)}</div>
             <div class="news-tokens">${tokens}</div>
           </div>
-        </a>
+        </article>
       `;
     }).join('');
+
+    // Attach click → open reader modal in-app
+    list.querySelectorAll('.news-item').forEach(el => {
+      el.addEventListener('click', () => openReader(el.dataset));
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openReader(el.dataset); }
+      });
+    });
   }
 
   async function load() {
@@ -3672,6 +3712,12 @@ updatePositionsHeader();
   } catch (e) {}
 })();
 </script>
+
+<!-- Fix: mobile tab bar was leaking onto desktop (nav default is display:block) -->
+<style>
+  nav.mobile-tabs { display: none; }
+  @media (max-width: 1024px) { nav.mobile-tabs { display: grid; } }
+</style>
 
 <!-- ============================================================ -->
 <!-- Mode chip + Trading History panel                             -->
@@ -3927,5 +3973,229 @@ updatePositionsHeader();
 
   run();
   setInterval(run, 120000);
+})();
+</script>
+
+<!-- =========================================================== -->
+<!-- Landscape rows, horizontal news strip, in-app reader modal    -->
+<!-- =========================================================== -->
+<style>
+  /* Full-width landscape section below the main grid */
+  .landscape-row {
+    width: 100%;
+    margin: 20px 0 0;
+  }
+  .landscape-row > .panel { width: 100%; }
+
+  /* Horizontal scrolling strip of large news cards */
+  .news-strip {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 320px;
+    gap: 14px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 4px 2px 12px;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+  }
+  .news-strip::-webkit-scrollbar { height: 6px; }
+  .news-strip::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 3px; }
+  .news-strip .news-item {
+    scroll-snap-align: start;
+    display: flex; flex-direction: column;
+    cursor: pointer;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 14px;
+    overflow: hidden;
+    transition: border-color 0.15s, transform 0.15s;
+  }
+  .news-strip .news-item:hover,
+  .news-strip .news-item:focus-visible {
+    border-color: rgba(139, 92, 246, 0.5);
+    transform: translateY(-2px);
+    outline: none;
+  }
+  .news-strip .news-thumb {
+    width: 100%; height: 160px;
+    background-size: cover; background-position: center;
+    background-color: rgba(255,255,255,0.04);
+    flex-shrink: 0;
+  }
+  .news-strip .news-body {
+    display: flex; flex-direction: column;
+    gap: 8px; padding: 12px 14px 14px;
+  }
+  .news-strip .news-meta {
+    font-size: 11px; color: var(--text-faint);
+    display: flex; gap: 6px; align-items: center;
+  }
+  .news-strip .news-meta .src { font-weight: 600; color: #a78bfa; text-transform: uppercase; letter-spacing: 0.05em; }
+  .news-strip .news-title {
+    font-size: 14.5px; font-weight: 600; line-height: 1.35;
+    color: var(--text); margin: 0;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .news-strip .news-tokens {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto;
+  }
+  .news-strip .news-tok {
+    font-size: 10.5px; padding: 3px 7px; border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+    background: rgba(255,255,255,0.05);
+  }
+  .news-strip .news-tok.pos { color: #22c55e; }
+  .news-strip .news-tok.neg { color: #ef4444; }
+
+  /* Reader modal */
+  .reader-overlay {
+    position: fixed; inset: 0; z-index: 9999;
+    background: rgba(0,0,0,0.78);
+    backdrop-filter: blur(6px);
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 5vh 20px 20px;
+    overflow-y: auto;
+  }
+  .reader-overlay[hidden] { display: none; }
+  .reader-modal {
+    background: #0f0a1b;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 18px;
+    max-width: 760px; width: 100%;
+    padding: 36px 40px 40px;
+    position: relative;
+    box-shadow: 0 32px 80px rgba(0,0,0,0.6);
+  }
+  .reader-close {
+    position: absolute; top: 14px; right: 14px;
+    width: 36px; height: 36px; border-radius: 50%;
+    background: rgba(255,255,255,0.06); border: none;
+    color: #fff; font-size: 24px; cursor: pointer;
+    display: grid; place-items: center;
+  }
+  .reader-close:hover { background: rgba(255,255,255,0.14); }
+  .reader-source {
+    font-size: 11px; font-weight: 700; letter-spacing: 0.12em;
+    text-transform: uppercase; color: #a78bfa;
+    margin-bottom: 10px;
+  }
+  .reader-title {
+    font-size: 26px; font-weight: 700; line-height: 1.25;
+    margin: 0 0 12px; color: #fff;
+  }
+  .reader-meta {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; color: var(--text-faint); margin-bottom: 20px;
+    padding-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  .reader-meta a { color: #22d3ee; text-decoration: none; }
+  .reader-meta a:hover { text-decoration: underline; }
+  .reader-image {
+    width: 100%; max-height: 360px; object-fit: cover;
+    border-radius: 12px; margin-bottom: 22px; display: block;
+  }
+  .reader-body { font-size: 16px; line-height: 1.65; color: #d8d5e8; }
+  .reader-body p { margin: 0 0 1em; }
+  .reader-body h2, .reader-body h3 { color: #fff; margin-top: 1.6em; }
+  .reader-body a { color: #22d3ee; }
+  .reader-body img { max-width: 100%; height: auto; border-radius: 8px; margin: 1em 0; }
+  .reader-body blockquote {
+    border-left: 3px solid #8b5cf6; padding-left: 16px; margin: 1.2em 0;
+    color: #b8b4cc; font-style: italic;
+  }
+  .reader-loading, .reader-error { color: var(--text-faint); text-align: center; padding: 40px 0; }
+  .reader-error { color: #ef4444; }
+
+  @media (max-width: 1024px) {
+    .news-strip { grid-auto-columns: 280px; }
+    .news-strip .news-thumb { height: 140px; }
+    .reader-modal { padding: 24px 20px 28px; border-radius: 14px; }
+    .reader-title { font-size: 22px; }
+    .reader-body { font-size: 15px; }
+  }
+</style>
+
+<script>
+// --- In-app article reader modal ---
+(function initReader() {
+  const overlay = document.getElementById('reader-overlay');
+  const closeBtn = document.getElementById('reader-close');
+  const titleEl = document.getElementById('reader-title');
+  const sourceEl = document.getElementById('reader-source');
+  const dateEl = document.getElementById('reader-date');
+  const srcLink = document.getElementById('reader-source-link');
+  const imgEl = document.getElementById('reader-image');
+  const bodyEl = document.getElementById('reader-body');
+  if (!overlay) return;
+
+  function close() {
+    overlay.hidden = true;
+    document.body.style.overflow = '';
+  }
+
+  function openReader(d) {
+    if (!d || !d.url) return;
+    titleEl.textContent = d.title || '';
+    sourceEl.textContent = d.source || '';
+    const ts = parseInt(d.date, 10);
+    if (ts) {
+      const dd = new Date(ts * 1000);
+      dateEl.textContent = dd.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+                         + ' · ' + dd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } else { dateEl.textContent = ''; }
+    srcLink.href = d.url;
+    if (d.image) { imgEl.src = d.image; imgEl.hidden = false; }
+    else { imgEl.hidden = true; imgEl.src = ''; }
+    bodyEl.innerHTML = '<div class="reader-loading">Loading article…</div>';
+    overlay.hidden = false;
+    document.body.style.overflow = 'hidden';
+
+    fetch('/api/article?url=' + encodeURIComponent(d.url))
+      .then(r => r.json())
+      .then(a => {
+        if (a.html) {
+          bodyEl.innerHTML = a.html;
+        } else {
+          bodyEl.innerHTML = '<div class="reader-error">Could not extract article. '
+                           + '<a href="' + d.url + '" target="_blank" rel="noopener">Open at source ↗</a></div>';
+        }
+      })
+      .catch(err => {
+        bodyEl.innerHTML = '<div class="reader-error">Failed to load. '
+                         + '<a href="' + d.url + '" target="_blank" rel="noopener">Open at source ↗</a></div>';
+      });
+  }
+
+  window.openReader = openReader;
+  if (closeBtn) closeBtn.addEventListener('click', close);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !overlay.hidden) close(); });
+})();
+</script>
+
+<!-- Add History tab to mobile bottom bar -->
+<script>
+(function addHistoryMobileTab() {
+  const nav = document.getElementById('mobile-tabs');
+  if (!nav || nav.querySelector('[data-view="history"]')) return;
+  const moreBtn = nav.querySelector('[data-view="more"]');
+  const btn = document.createElement('button');
+  btn.className = 'm-tab';
+  btn.setAttribute('data-view', 'history');
+  btn.type = 'button';
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>History</span>';
+  btn.addEventListener('click', () => {
+    document.body.setAttribute('data-view', 'history');
+    nav.querySelectorAll('.m-tab').forEach(t => t.classList.toggle('active', t.dataset.view === 'history'));
+    const panel = document.querySelector('[data-panel-id="history"]');
+    if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  if (moreBtn) nav.insertBefore(btn, moreBtn); else nav.appendChild(btn);
+  // Expand grid to fit new tab
+  const style = document.createElement('style');
+  style.textContent = '@media (max-width: 1024px) { .mobile-tabs { grid-template-columns: repeat(7, 1fr) !important; } .m-tab { font-size: 10px !important; } .m-tab svg { width: 20px !important; height: 20px !important; } }';
+  document.head.appendChild(style);
 })();
 </script>
