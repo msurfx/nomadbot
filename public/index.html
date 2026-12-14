@@ -1355,6 +1355,25 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
     </div>
   </header>
 
+  <!-- Primary section switcher: Markets / Trades / Accounts -->
+  <nav class="section-switcher" aria-label="Main sections">
+    <button class="ss-tab active" type="button" data-section-view="markets">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-6 4 3 5-7"/></svg>
+      <span class="ss-label">Markets</span>
+      <span class="ss-hint">Chart · Alerts · News · Mood</span>
+    </button>
+    <button class="ss-tab" type="button" data-section-view="trades">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+      <span class="ss-label">Trades</span>
+      <span class="ss-hint">Open · Positions · Signals · Strategies</span>
+    </button>
+    <button class="ss-tab" type="button" data-section-view="accounts">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg>
+      <span class="ss-label">Accounts</span>
+      <span class="ss-hint">Performance · Risk · Wallet · Equity</span>
+    </button>
+  </nav>
+
   <div class="pro-notice" id="proNotice">
     Pro mode on. Candle bounce scalper armed on 1m/5m. Tighter stops, faster refresh, manual overrides unlocked.
   </div>
@@ -1791,8 +1810,8 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
   <!-- =========================================================== -->
   <!-- LANDSCAPE ROW: Trading History (full width, below main grid)  -->
   <!-- =========================================================== -->
-  <section class="landscape-row">
-    <div class="panel" data-panel-id="history" data-section="trade">
+  <section class="landscape-row" data-section="account">
+    <div class="panel" data-panel-id="history" data-section="account">
       <div class="panel-header">
         <div class="panel-head">
           <div class="panel-kicker k-live">Trading History</div>
@@ -1831,7 +1850,7 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
   <!-- =========================================================== -->
   <!-- LANDSCAPE ROW: News (full width, horizontal scroller)         -->
   <!-- =========================================================== -->
-  <section class="landscape-row">
+  <section class="landscape-row" data-section="markets">
     <div class="panel" data-panel-id="news" data-section="markets">
       <div class="panel-header">
         <div class="panel-head">
@@ -4175,27 +4194,134 @@ updatePositionsHeader();
 })();
 </script>
 
-<!-- Add History tab to mobile bottom bar -->
+<!-- =========================================================== -->
+<!-- Primary section switcher (Markets / Trades / Accounts)        -->
+<!-- =========================================================== -->
+<style>
+  .section-switcher {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin: 0 0 22px;
+  }
+  .ss-tab {
+    display: grid;
+    grid-template-columns: 24px 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 12px; row-gap: 2px;
+    align-items: center;
+    padding: 14px 18px;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px;
+    color: var(--text-faint);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s, color 0.15s, transform 0.15s;
+    font-family: inherit;
+  }
+  .ss-tab svg {
+    grid-row: 1 / span 2;
+    width: 22px; height: 22px;
+    color: currentColor; opacity: 0.75;
+  }
+  .ss-tab .ss-label {
+    font-size: 15px; font-weight: 700;
+    letter-spacing: 0.02em; color: var(--text);
+  }
+  .ss-tab .ss-hint {
+    font-size: 11px; color: var(--text-faint);
+    letter-spacing: 0.04em;
+  }
+  .ss-tab:hover {
+    border-color: rgba(139, 92, 246, 0.35);
+    background: rgba(255,255,255,0.04);
+  }
+  .ss-tab.active {
+    border-color: #8b5cf6;
+    background: linear-gradient(135deg, rgba(139,92,246,0.15), rgba(34,211,238,0.08));
+    color: #fff;
+  }
+  .ss-tab.active svg { color: #a78bfa; opacity: 1; }
+  .ss-tab.active .ss-label { color: #fff; }
+  .ss-tab.active .ss-hint { color: #c9c4e2; }
+
+  /* ------------------------------------------------------------ */
+  /* Per-view panel filtering — show only the active section       */
+  /* ------------------------------------------------------------ */
+  body[data-view="markets"]  [data-section]:not([data-section="markets"]) { display: none !important; }
+  body[data-view="trades"]   [data-section]:not([data-section="trade"])   { display: none !important; }
+  body[data-view="accounts"] [data-section]:not([data-section="account"]) { display: none !important; }
+
+  /* Per-view grid layouts */
+  body[data-view="markets"] .grid {
+    grid-template-columns: 1.6fr 1fr;  /* Chart wide left, Alerts right */
+  }
+  body[data-view="trades"] .grid {
+    grid-template-columns: 1fr 1fr;    /* balanced two-col */
+  }
+  body[data-view="accounts"] .grid {
+    grid-template-columns: 1fr;        /* single column — risk/equity stack */
+  }
+
+  /* Accounts: keep landscape history prominent at top, grid under */
+  body[data-view="accounts"] main > .landscape-row[data-section="account"] { order: -1; }
+
+  /* Hide the big "pro notice" when it isn't Markets */
+  body[data-view="trades"] .pro-notice,
+  body[data-view="accounts"] .pro-notice { display: none; }
+
+  @media (max-width: 1024px) {
+    .section-switcher { grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 14px; }
+    .ss-tab { padding: 10px 12px; grid-template-columns: 20px 1fr; column-gap: 8px; }
+    .ss-tab svg { width: 18px; height: 18px; }
+    .ss-tab .ss-label { font-size: 13px; }
+    .ss-tab .ss-hint { display: none; }
+    body[data-view="markets"] .grid { grid-template-columns: 1fr; }
+  }
+</style>
+
 <script>
-(function addHistoryMobileTab() {
-  const nav = document.getElementById('mobile-tabs');
-  if (!nav || nav.querySelector('[data-view="history"]')) return;
-  const moreBtn = nav.querySelector('[data-view="more"]');
-  const btn = document.createElement('button');
-  btn.className = 'm-tab';
-  btn.setAttribute('data-view', 'history');
-  btn.type = 'button';
-  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>History</span>';
-  btn.addEventListener('click', () => {
-    document.body.setAttribute('data-view', 'history');
-    nav.querySelectorAll('.m-tab').forEach(t => t.classList.toggle('active', t.dataset.view === 'history'));
-    const panel = document.querySelector('[data-panel-id="history"]');
-    if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+// Section switcher wiring (desktop pills + body[data-view] + mobile tabs sync)
+(function initSectionSwitcher() {
+  const DEFAULT_VIEW = 'markets';
+  document.body.setAttribute('data-view', DEFAULT_VIEW);
+
+  const setView = (view) => {
+    document.body.setAttribute('data-view', view);
+    document.querySelectorAll('.ss-tab').forEach(t =>
+      t.classList.toggle('active', t.dataset.sectionView === view));
+    document.querySelectorAll('.mobile-tabs .m-tab').forEach(t =>
+      t.classList.toggle('active', t.dataset.view === view));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  document.querySelectorAll('.ss-tab').forEach(t => {
+    t.addEventListener('click', () => setView(t.dataset.sectionView));
   });
-  if (moreBtn) nav.insertBefore(btn, moreBtn); else nav.appendChild(btn);
-  // Expand grid to fit new tab
-  const style = document.createElement('style');
-  style.textContent = '@media (max-width: 1024px) { .mobile-tabs { grid-template-columns: repeat(7, 1fr) !important; } .m-tab { font-size: 10px !important; } .m-tab svg { width: 20px !important; height: 20px !important; } }';
-  document.head.appendChild(style);
+
+  // Remove stale per-panel mobile tabs; rebuild with 3 primary + Alerts shortcut + More
+  const nav = document.getElementById('mobile-tabs');
+  if (nav) {
+    nav.innerHTML = '';
+    const tabs = [
+      { v: 'markets',  label: 'Markets',  svg: '<path d="M3 3v18h18"/><path d="M7 15l4-6 4 3 5-7"/>' },
+      { v: 'trades',   label: 'Trades',   svg: '<path d="M3 12h4l3-8 4 16 3-8h4"/>' },
+      { v: 'accounts', label: 'Accounts', svg: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>' },
+    ];
+    tabs.forEach(t => {
+      const b = document.createElement('button');
+      b.className = 'm-tab' + (t.v === DEFAULT_VIEW ? ' active' : '');
+      b.setAttribute('data-view', t.v);
+      b.type = 'button';
+      b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${t.svg}</svg><span>${t.label}</span>`;
+      b.addEventListener('click', () => setView(t.v));
+      nav.appendChild(b);
+    });
+    // Reset grid columns for 3 tabs
+    const style = document.createElement('style');
+    style.textContent = '@media (max-width: 1024px) { .mobile-tabs { grid-template-columns: repeat(3, 1fr) !important; } .m-tab { font-size: 12px !important; } .m-tab svg { width: 24px !important; height: 24px !important; } }';
+    document.head.appendChild(style);
+  }
 })();
 </script>
