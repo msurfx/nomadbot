@@ -78,14 +78,30 @@ def _strip_html(s):
 
 def fetch_news() -> dict:
     """Pull latest crypto news from multiple free RSS feeds, enrich each
-    article with live CoinGecko prices for the tokens it mentions."""
+    article with live CoinGecko prices for the tokens it mentions.
+    Returns per-feed status in _debug so empty results can be diagnosed live."""
     all_items = []
+    debug = []
+    # Browser-like UA — some RSS hosts (Cointelegraph, CoinDesk) reject
+    # requests with "python-requests" or short UAs.
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                      "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                      "Version/17.0 Safari/605.1.15",
+        "Accept": "application/rss+xml, application/xml, text/xml, */*",
+    }
     for source_name, url in RSS_FEEDS:
+        feed_dbg = {"source": source_name, "url": url}
         try:
-            r = requests.get(url, timeout=10, headers={"User-Agent": _UA})
+            r = requests.get(url, timeout=8, headers=headers, allow_redirects=True)
+            feed_dbg["http"] = r.status_code
+            feed_dbg["bytes"] = len(r.content)
             r.raise_for_status()
             root = _ET.fromstring(r.content)
+            feed_dbg["root_tag"] = root.tag
             items = root.findall(".//item") or root.findall(".//atom:entry", RSS_NS)
+            feed_dbg["items_found"] = len(items)
+            added = 0
             for item in items[:8]:
                 title_el = item.find("title") or item.find("atom:title", RSS_NS)
                 link_el = item.find("link") or item.find("atom:link", RSS_NS)
@@ -115,8 +131,12 @@ def fetch_news() -> dict:
                     "published_on": _rss_date(pub_el.text if pub_el is not None else None),
                     "body": body_text[:260],
                 })
+                added += 1
+            feed_dbg["added"] = added
         except Exception as e:
+            feed_dbg["error"] = f"{type(e).__name__}: {str(e)[:160]}"
             print(f"  [news] {source_name} failed: {e}", file=sys.stderr)
+        debug.append(feed_dbg)
 
     # Newest first, cap at 24
     all_items.sort(key=lambda a: a.get("published_on", 0), reverse=True)
@@ -161,6 +181,7 @@ def fetch_news() -> dict:
         "articles": all_items,
         "sentiment_by_coin": sentiment,
         "generated_at": int(time.time()),
+        "_debug": debug,
     }
 
 try:
@@ -662,7 +683,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/news":
             try:
-                body = cached("news", ttl=90.0, fetch=lambda: json.dumps(fetch_news()).encode())
+                if qs.get("nocache", [""])[0] in ("1", "true"):
+                    body = json.dumps(fetch_news()).encode()
+                else:
+                    body = cached("news", ttl=90.0, fetch=lambda: json.dumps(fetch_news()).encode())
                 self._send(200, body, "application/json")
             except Exception as e:
                 self._json(500, {"error": str(e)})
