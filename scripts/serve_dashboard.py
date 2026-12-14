@@ -22,38 +22,120 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
-# News (CryptoCompare — free, no auth)
-CRYPTOCOMPARE_NEWS = "https://min-api.cryptocompare.com/data/v2/news/"
+# News — free RSS feeds (no API key, no new deps: stdlib XML parser)
+import xml.etree.ElementTree as _ET
+from email.utils import parsedate_to_datetime as _parse_rfc822
+
 NEWS_TICKER_RE = re.compile(r'\b(SOL|BTC|ETH|JUP|BONK|JTO|WIF|USDC|PYTH)\b')
+RSS_FEEDS = [
+    ("Decrypt",        "https://decrypt.co/feed"),
+    ("Cointelegraph",  "https://cointelegraph.com/rss"),
+    ("The Defiant",    "https://thedefiant.io/api/feed"),
+    ("CoinDesk",       "https://www.coindesk.com/arc/outboundfeeds/rss/"),
+]
+RSS_NS = {
+    "media":   "http://search.yahoo.com/mrss/",
+    "content": "http://purl.org/rss/1.0/modules/content/",
+    "dc":      "http://purl.org/dc/elements/1.1/",
+    "atom":    "http://www.w3.org/2005/Atom",
+}
+_UA = "Mozilla/5.0 (NomadBot/1.0; +https://nomadbot-6ddk.vercel.app)"
+
+
+def _rss_image(item):
+    for tag in ("media:content", "media:thumbnail"):
+        for el in item.findall(tag, RSS_NS):
+            if el.get("url"):
+                return el.get("url")
+    for enc in item.findall("enclosure"):
+        if (enc.get("type") or "").startswith("image/") and enc.get("url"):
+            return enc.get("url")
+    for tag in ("{%s}encoded" % RSS_NS["content"], "description"):
+        el = item.find(tag)
+        if el is not None and el.text:
+            m = re.search(r'<img[^>]+src=["\']([^"\']+)', el.text, re.I)
+            if m:
+                return m.group(1)
+    return None
+
+
+def _rss_date(s):
+    if not s:
+        return int(time.time())
+    try:
+        return int(_parse_rfc822(s).timestamp())
+    except Exception:
+        return int(time.time())
+
+
+def _strip_html(s):
+    if not s:
+        return ""
+    s = re.sub(r'<[^>]+>', ' ', s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s
 
 
 def fetch_news() -> dict:
-    """Latest crypto news from CryptoCompare, each article enriched with
-    live CoinGecko prices for the tokens it mentions. No auth required."""
-    r = requests.get(
-        CRYPTOCOMPARE_NEWS,
-        params={"lang": "EN", "categories": "SOL,BTC,ETH,Technology,Trading,Market"},
-        timeout=10,
-    )
-    r.raise_for_status()
-    data = r.json()
-    if data.get("Response") != "Success":
-        raise RuntimeError(data.get("Message") or "cryptocompare news error")
+    """Pull latest crypto news from multiple free RSS feeds, enrich each
+    article with live CoinGecko prices for the tokens it mentions."""
+    all_items = []
+    for source_name, url in RSS_FEEDS:
+        try:
+            r = requests.get(url, timeout=10, headers={"User-Agent": _UA})
+            r.raise_for_status()
+            root = _ET.fromstring(r.content)
+            items = root.findall(".//item") or root.findall(".//atom:entry", RSS_NS)
+            for item in items[:8]:
+                title_el = item.find("title") or item.find("atom:title", RSS_NS)
+                link_el = item.find("link") or item.find("atom:link", RSS_NS)
+                desc_el = (item.find("description")
+                           or item.find("atom:summary", RSS_NS)
+                           or item.find("{%s}encoded" % RSS_NS["content"]))
+                pub_el = (item.find("pubDate")
+                          or item.find("atom:published", RSS_NS)
+                          or item.find("atom:updated", RSS_NS)
+                          or item.find("dc:date", RSS_NS))
 
+                title = (title_el.text or "").strip() if title_el is not None else ""
+                link = ""
+                if link_el is not None:
+                    link = (link_el.text or link_el.get("href") or "").strip()
+                body_text = _strip_html(desc_el.text if desc_el is not None else "")
+
+                if not title or not link:
+                    continue
+
+                all_items.append({
+                    "id": link,
+                    "title": title,
+                    "url": link,
+                    "image": _rss_image(item),
+                    "source": source_name,
+                    "published_on": _rss_date(pub_el.text if pub_el is not None else None),
+                    "body": body_text[:260],
+                })
+        except Exception as e:
+            print(f"  [news] {source_name} failed: {e}", file=sys.stderr)
+
+    # Newest first, cap at 24
+    all_items.sort(key=lambda a: a.get("published_on", 0), reverse=True)
+    all_items = all_items[:24]
+
+    # Enrich tokens with live prices
     try:
         prices = fetch_prices()
     except Exception:
         prices = {}
 
-    articles = []
-    sentiment_by_coin: dict[str, list[int]] = {}
     pos = {"surge", "rally", "soar", "gain", "jump", "pump", "bullish", "high",
-           "breakthrough", "record", "up", "boom", "climb", "advance"}
+           "breakthrough", "record", "up", "boom", "climb", "advance", "win"}
     neg = {"crash", "dump", "plunge", "fall", "drop", "bearish", "low", "down",
-           "sell", "loss", "decline", "slump", "tumble", "sink"}
+           "sell", "loss", "decline", "slump", "tumble", "sink", "hack", "exploit"}
+    sentiment_by_coin: dict[str, list[int]] = {}
 
-    for item in (data.get("Data") or [])[:24]:
-        body_text = (item.get("title", "") + " " + item.get("body", ""))
+    for art in all_items:
+        body_text = art["title"] + " " + art["body"]
         tickers = sorted(set(NEWS_TICKER_RE.findall(body_text.upper())))
         tokens = []
         for sym in tickers[:4]:
@@ -64,32 +146,19 @@ def fetch_news() -> dict:
                     "price": info.get("price"),
                     "change_24h": info.get("change_24h"),
                 })
-
-        # Rough sentiment: pos words − neg words in the article text
+        art["tokens"] = tokens
         words = set(w.strip(".,!?()[]\"'").lower() for w in body_text.split())
         score = len(words & pos) - len(words & neg)
         for t in tokens:
             sentiment_by_coin.setdefault(t["symbol"], []).append(score)
 
-        articles.append({
-            "id": item.get("id"),
-            "title": item.get("title"),
-            "url": item.get("url"),
-            "image": item.get("imageurl"),
-            "source": (item.get("source_info") or {}).get("name") or item.get("source"),
-            "published_on": item.get("published_on"),
-            "body": (item.get("body") or "")[:260],
-            "tokens": tokens,
-        })
-
-    # Normalise aggregated sentiment to roughly −1..+1
     sentiment = {
         k: round(sum(v) / max(len(v), 1) / 3.0, 2)
         for k, v in sentiment_by_coin.items()
     }
 
     return {
-        "articles": articles,
+        "articles": all_items,
         "sentiment_by_coin": sentiment,
         "generated_at": int(time.time()),
     }
