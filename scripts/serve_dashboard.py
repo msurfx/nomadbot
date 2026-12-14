@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from functools import lru_cache
@@ -20,6 +21,78 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import requests
+
+# News (CryptoCompare — free, no auth)
+CRYPTOCOMPARE_NEWS = "https://min-api.cryptocompare.com/data/v2/news/"
+NEWS_TICKER_RE = re.compile(r'\b(SOL|BTC|ETH|JUP|BONK|JTO|WIF|USDC|PYTH)\b')
+
+
+def fetch_news() -> dict:
+    """Latest crypto news from CryptoCompare, each article enriched with
+    live CoinGecko prices for the tokens it mentions. No auth required."""
+    r = requests.get(
+        CRYPTOCOMPARE_NEWS,
+        params={"lang": "EN", "categories": "SOL,BTC,ETH,Technology,Trading,Market"},
+        timeout=10,
+    )
+    r.raise_for_status()
+    data = r.json()
+    if data.get("Response") != "Success":
+        raise RuntimeError(data.get("Message") or "cryptocompare news error")
+
+    try:
+        prices = fetch_prices()
+    except Exception:
+        prices = {}
+
+    articles = []
+    sentiment_by_coin: dict[str, list[int]] = {}
+    pos = {"surge", "rally", "soar", "gain", "jump", "pump", "bullish", "high",
+           "breakthrough", "record", "up", "boom", "climb", "advance"}
+    neg = {"crash", "dump", "plunge", "fall", "drop", "bearish", "low", "down",
+           "sell", "loss", "decline", "slump", "tumble", "sink"}
+
+    for item in (data.get("Data") or [])[:24]:
+        body_text = (item.get("title", "") + " " + item.get("body", ""))
+        tickers = sorted(set(NEWS_TICKER_RE.findall(body_text.upper())))
+        tokens = []
+        for sym in tickers[:4]:
+            info = prices.get(f"{sym}/USD")
+            if info:
+                tokens.append({
+                    "symbol": sym,
+                    "price": info.get("price"),
+                    "change_24h": info.get("change_24h"),
+                })
+
+        # Rough sentiment: pos words − neg words in the article text
+        words = set(w.strip(".,!?()[]\"'").lower() for w in body_text.split())
+        score = len(words & pos) - len(words & neg)
+        for t in tokens:
+            sentiment_by_coin.setdefault(t["symbol"], []).append(score)
+
+        articles.append({
+            "id": item.get("id"),
+            "title": item.get("title"),
+            "url": item.get("url"),
+            "image": item.get("imageurl"),
+            "source": (item.get("source_info") or {}).get("name") or item.get("source"),
+            "published_on": item.get("published_on"),
+            "body": (item.get("body") or "")[:260],
+            "tokens": tokens,
+        })
+
+    # Normalise aggregated sentiment to roughly −1..+1
+    sentiment = {
+        k: round(sum(v) / max(len(v), 1) / 3.0, 2)
+        for k, v in sentiment_by_coin.items()
+    }
+
+    return {
+        "articles": articles,
+        "sentiment_by_coin": sentiment,
+        "generated_at": int(time.time()),
+    }
 
 try:
     from dotenv import load_dotenv
@@ -513,6 +586,14 @@ class Handler(BaseHTTPRequestHandler):
             ttl = 20.0 if tf in ("5m", "15m") else 60.0 if tf in ("1h", "4h") else 300.0
             try:
                 body = cached(key, ttl, lambda: json.dumps(fetch_candles(symbol, tf)).encode())
+                self._send(200, body, "application/json")
+            except Exception as e:
+                self._json(500, {"error": str(e)})
+            return
+
+        if path == "/api/news":
+            try:
+                body = cached("news", ttl=90.0, fetch=lambda: json.dumps(fetch_news()).encode())
                 self._send(200, body, "application/json")
             except Exception as e:
                 self._json(500, {"error": str(e)})
