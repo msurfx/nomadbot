@@ -31,7 +31,8 @@ RSS_FEEDS = [
     ("Decrypt",        "https://decrypt.co/feed"),
     ("Cointelegraph",  "https://cointelegraph.com/rss"),
     ("The Defiant",    "https://thedefiant.io/api/feed"),
-    ("CoinDesk",       "https://www.coindesk.com/arc/outboundfeeds/rss/"),
+    # CoinDesk 429s from Vercel IPs — swapped for The Block
+    ("The Block",      "https://www.theblock.co/rss.xml"),
 ]
 RSS_NS = {
     "media":   "http://search.yahoo.com/mrss/",
@@ -102,16 +103,24 @@ def fetch_news() -> dict:
             items = root.findall(".//item") or root.findall(".//atom:entry", RSS_NS)
             feed_dbg["items_found"] = len(items)
             added = 0
+
+            def _first(elem, *paths):
+                # Explicit `is not None` — Element objects with text but no
+                # sub-children evaluate as False in `or`, which silently
+                # throws out every article. Do NOT use `a or b` here.
+                for p in paths:
+                    found = elem.find(p, RSS_NS) if ":" in p else elem.find(p)
+                    if found is not None:
+                        return found
+                return None
+
             for item in items[:8]:
-                title_el = item.find("title") or item.find("atom:title", RSS_NS)
-                link_el = item.find("link") or item.find("atom:link", RSS_NS)
-                desc_el = (item.find("description")
-                           or item.find("atom:summary", RSS_NS)
-                           or item.find("{%s}encoded" % RSS_NS["content"]))
-                pub_el = (item.find("pubDate")
-                          or item.find("atom:published", RSS_NS)
-                          or item.find("atom:updated", RSS_NS)
-                          or item.find("dc:date", RSS_NS))
+                title_el = _first(item, "title", "atom:title")
+                link_el  = _first(item, "link", "atom:link", "guid")
+                desc_el  = _first(item, "description", "atom:summary",
+                                        "{%s}encoded" % RSS_NS["content"])
+                pub_el   = _first(item, "pubDate", "atom:published",
+                                        "atom:updated", "dc:date")
 
                 title = (title_el.text or "").strip() if title_el is not None else ""
                 link = ""
