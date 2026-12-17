@@ -614,6 +614,60 @@ def scan_opportunities(
     return firing, watching
 
 
+def compute_macro_bias(candles: list[dict], period: int = 20, window: int = 10) -> dict:
+    """Compute macro trend bias from a higher-timeframe candle series.
+
+    Measures the slope of the 20-period BB mid-band over the last `window` bars.
+    Compares current slope to the distribution of historical slopes so "BULL"
+    means "upward momentum stronger than 70% of the time" — data-defined, not
+    a hand-picked threshold."""
+    if len(candles) < period + window + 20:
+        return {"bias": "NEUTRAL", "slope_pct": 0.0, "percentile": 50.0,
+                "reason": "insufficient history"}
+
+    closes = [c["close"] for c in candles]
+    # Mid-band is just the 20-SMA
+    sma = []
+    for i in range(period - 1, len(closes)):
+        sma.append(sum(closes[i - period + 1 : i + 1]) / period)
+    # Slope over `window` bars, in % per bar
+    slopes = []
+    for i in range(window, len(sma)):
+        s_now = sma[i]
+        s_then = sma[i - window]
+        slopes.append(((s_now - s_then) / s_then) / window * 100.0)
+    if not slopes:
+        return {"bias": "NEUTRAL", "slope_pct": 0.0, "percentile": 50.0,
+                "reason": "no slopes"}
+
+    current = slopes[-1]
+    sorted_hist = sorted(slopes[:-1]) if len(slopes) > 1 else slopes
+    # Percentile of current slope within historical distribution
+    import bisect
+    rank = bisect.bisect_left(sorted_hist, current)
+    pct = rank / max(len(sorted_hist), 1) * 100.0
+
+    # Also compute the thresholds themselves so the frontend can show them
+    p30 = sorted_hist[int(len(sorted_hist) * 0.30)] if sorted_hist else 0.0
+    p70 = sorted_hist[int(len(sorted_hist) * 0.70)] if sorted_hist else 0.0
+
+    if current >= p70:
+        bias = "BULL"
+    elif current <= p30:
+        bias = "BEAR"
+    else:
+        bias = "NEUTRAL"
+
+    return {
+        "bias": bias,
+        "slope_pct": round(current, 5),
+        "percentile": round(pct, 1),
+        "threshold_bull": round(p70, 5),
+        "threshold_bear": round(p30, 5),
+        "sample_bars": len(sorted_hist),
+    }
+
+
 def backtest_strategy(
     candles: list[dict],
     period: int = 20,
@@ -980,6 +1034,30 @@ class Handler(BaseHTTPRequestHandler):
                 key = "article:" + hashlib.sha1(url.encode()).hexdigest()[:16]
                 body = cached(key, ttl=3600.0,
                               fetch=lambda: json.dumps(extract_article(url)).encode())
+                self._send(200, body, "application/json")
+            except Exception as e:
+                self._json(500, {"error": str(e)})
+            return
+
+        if path == "/api/macro":
+            # Macro bias for SOL + BTC on the given reference timeframe
+            tf = qs.get("tf", ["4h"])[0].lower()
+            syms = [s.strip().upper() for s in qs.get("symbols", ["SOL,BTC"])[0].split(",") if s.strip()]
+            key = f"macro:{','.join(syms)}:{tf}"
+            try:
+                def _run():
+                    out = {}
+                    for s in syms:
+                        try:
+                            candles = fetch_candles(f"{s}/USD", tf)
+                            out[s] = compute_macro_bias(candles)
+                            out[s]["symbol"] = s
+                            out[s]["reference_tf"] = tf
+                        except Exception as e:
+                            out[s] = {"bias": "NEUTRAL", "error": str(e)[:120], "symbol": s}
+                    out["generated_at"] = int(time.time())
+                    return json.dumps(out).encode()
+                body = cached(key, ttl=300.0, fetch=_run)
                 self._send(200, body, "application/json")
             except Exception as e:
                 self._json(500, {"error": str(e)})

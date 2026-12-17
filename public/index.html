@@ -1871,6 +1871,9 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
         <div class="hist-stat"><div class="hs-k">Longest L</div><div class="hs-v hs-down" id="hs-ll">—</div></div>
       </div>
 
+      <!-- STRATEGY RULES CARD (macro bias + per-TF rules + overlay) -->
+      <div id="strategy-rules-card" class="strategy-rules"></div>
+
       <!-- PER-SYMBOL BREAKDOWN -->
       <div class="perf-symbols">
         <div class="ps-head">Breakdown by market</div>
@@ -1884,7 +1887,7 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
         <div class="tbl-head-label">Last 25 trades</div>
         <table>
           <thead>
-            <tr><th>Time</th><th>Mkt</th><th>Side</th><th>Entry</th><th>Exit</th><th style="text-align:right;">P&amp;L</th><th>Why</th></tr>
+            <tr><th>Time</th><th>Mkt</th><th>TF</th><th>Side</th><th>Entry</th><th>Exit</th><th style="text-align:right;">P&amp;L</th><th>Why</th></tr>
           </thead>
           <tbody id="hist-tbody"></tbody>
         </table>
@@ -4569,12 +4572,23 @@ OLD_BLOCK_END */
 // - Writes live trades to the same Performance panel
 // =============================================================
 (function paperTrader() {
-  const KEY = 'nomad_paper_v2';
-  const STARTING = 10.0;          // matches the real burner wallet size
-  const RISK_PCT = 5.0;           // 5% per trade
+  const KEY = 'nomad_paper_v3';
+  const STARTING = 10.0;
+  const RISK_PCT = 5.0;
   const LONG_T  = 0.15;
   const SHORT_T = 0.85;
-  const TICK_MS = 60000;          // poll every 60s
+  const TICK_MS = 60000;
+
+  // Multi-timeframe rules — shorter TFs exit faster (user's "scalp" insight)
+  const TF_RULES = {
+    '5m':  { max_hold_min: 100,  sl_min_pct: 0.0025 },  // ~1.5h cap, 0.25% SL floor
+    '15m': { max_hold_min: 300,  sl_min_pct: 0.0050 },  // 5h,   0.50% SL floor
+    '1h':  { max_hold_min: 1440, sl_min_pct: 0.0080 },  // 24h,  0.80% SL floor
+  };
+  const ACTIVE_TFS = ['5m', '15m', '1h'];
+
+  // Macro bias state (refreshed every 5 min)
+  let macroBias = {}; // { SOL: {bias:"BULL"/...}, BTC: {...} }
 
   function nowSec() { return Math.floor(Date.now() / 1000); }
 
@@ -4598,10 +4612,10 @@ OLD_BLOCK_END */
     const raw = [];
     for (const r of [sol, btc]) {
       for (const t of (r.trades || [])) {
-        // Scale from $10,000 notional to $10 paper wallet (1/1000)
         raw.push({
           ...t,
           symbol: r.symbol,
+          timeframe: '1h',
           size_usd: +(t.size_usd / 1000).toFixed(4),
           pnl_usd: +(t.pnl_usd / 1000).toFixed(4),
           origin: 'seed',
@@ -4610,7 +4624,6 @@ OLD_BLOCK_END */
     }
     raw.sort((a, b) => a.entry_time - b.entry_time);
 
-    // Build state
     let equity = STARTING;
     const trades = [];
     const curve = [{ time: raw[0]?.entry_time || nowSec() - 14*86400, equity }];
@@ -4620,15 +4633,56 @@ OLD_BLOCK_END */
       curve.push({ time: t.exit_time, equity: +equity.toFixed(4) });
     }
     return {
-      version: 2,
+      version: 3,
       startedAt: nowSec() - 14*86400,
       starting: STARTING,
       equity: +equity.toFixed(4),
       trades,
       equityCurve: curve,
-      open: null,
+      openPositions: {},   // keyed by symbol: {symbol, tf, side, entry, tp, sl, ...}
       lastTick: nowSec(),
     };
+  }
+
+  // --- Macro bias refresher ---
+  async function refreshMacroBias() {
+    try {
+      const data = await fetchJson('/api/macro?symbols=SOL,BTC&tf=4h');
+      macroBias = { SOL: data.SOL, BTC: data.BTC };
+      // Update strategy rules card
+      const card = document.getElementById('strategy-rules-card');
+      if (card) renderStrategyCard();
+    } catch (e) { console.warn('[macro]', e); }
+  }
+
+  // --- News override: per-symbol sentiment from very recent articles ---
+  async function newsSignal() {
+    try {
+      const d = await fetchJson('/api/news');
+      const nowS = nowSec();
+      const RECENT = 1800; // 30 min
+      const bySym = {};  // SOL: {count, totalScore, headlines}
+      const pos = new Set(['surge','rally','soar','gain','jump','pump','bullish','breakthrough','record','boom','advance','win','approve','adopt']);
+      const neg = new Set(['crash','dump','plunge','fall','drop','bearish','sell','loss','decline','slump','tumble','sink','hack','exploit','ban','sue','sec','fraud']);
+      for (const a of (d.articles || [])) {
+        if (!a.published_on || (nowS - a.published_on) > RECENT) continue;
+        const tickers = (a.tokens || []).map(t => t.symbol);
+        if (!tickers.length) continue;
+        const words = (a.title + ' ' + a.body).toLowerCase().split(/[^\w]+/);
+        let score = 0;
+        for (const w of words) {
+          if (pos.has(w)) score++;
+          if (neg.has(w)) score--;
+        }
+        for (const sym of tickers) {
+          if (!bySym[sym]) bySym[sym] = { score: 0, count: 0, items: [] };
+          bySym[sym].score += score;
+          bySym[sym].count += 1;
+          bySym[sym].items.push({ title: a.title, source: a.source });
+        }
+      }
+      return bySym;
+    } catch (e) { return {}; }
   }
 
   async function fetchJson(path) {
@@ -4637,91 +4691,197 @@ OLD_BLOCK_END */
     return r.json();
   }
 
+  function closePosition(state, sym, exit, outcome) {
+    const o = state.openPositions[sym];
+    if (!o) return;
+    const direction = o.side === 'long' ? 1 : -1;
+    const pnlPct = direction * (exit - o.entry) / o.entry;
+    const pnlUsd = +(o.size_usd * pnlPct).toFixed(4);
+    state.equity = +(state.equity + pnlUsd).toFixed(4);
+    state.trades.push({
+      symbol: o.symbol, side: o.side,
+      timeframe: o.timeframe,
+      entry: o.entry, exit: +exit.toFixed(4),
+      entry_time: o.entry_time, exit_time: nowSec(),
+      pnl_pct: +(pnlPct * 100).toFixed(3),
+      pnl_usd: pnlUsd,
+      outcome,
+      win: pnlUsd > 0,
+      size_usd: o.size_usd,
+      tp: o.tp, sl: o.sl,
+      macro: o.macro,
+      origin: 'live',
+    });
+    state.equityCurve.push({ time: nowSec(), equity: state.equity });
+    delete state.openPositions[sym];
+  }
+
   async function tick(state) {
     try {
-      // Pull the live opportunity scan (handles the %B threshold for us)
-      const opp = await fetchJson('/api/opportunities?symbols=SOL,BTC&timeframes=1h');
-      const firing = opp.opportunities || opp.firing || [];
-      const watching = opp.watching || [];
       const prices = await fetchJson('/api/prices');
+      // Scan all three timeframes at once
+      const tfStr = ACTIVE_TFS.join(',');
+      const opp = await fetchJson('/api/opportunities?symbols=SOL,BTC&timeframes=' + tfStr);
+      const firing = opp.opportunities || opp.firing || [];
+      const newsBySym = await newsSignal();
 
-      // --- If an open paper position, check for TP/SL/reverse ---
-      if (state.open) {
-        const o = state.open;
-        const pInfo = prices[o.symbol + '/USD'];
-        const price = pInfo?.price;
-        if (price) {
-          let exit = null, outcome = null;
+      // --- 1. Manage open positions ---
+      for (const sym of Object.keys(state.openPositions)) {
+        const o = state.openPositions[sym];
+        const price = prices[sym + '/USD']?.price;
+        if (!price) continue;
+
+        let exit = null, outcome = null;
+
+        // (a) News override: strong adverse news → exit now
+        const ns = newsBySym[sym];
+        if (ns && ns.count >= 2) {
+          if (o.side === 'long' && ns.score <= -3) { exit = price; outcome = 'News'; }
+          else if (o.side === 'short' && ns.score >= 3) { exit = price; outcome = 'News'; }
+        }
+
+        // (b) TP / SL / trailing stop
+        if (!exit) {
+          // Update trailing extreme for aligned-with-macro positions
+          if (o.trailing) {
+            if (o.side === 'long') o.best = Math.max(o.best || o.entry, price);
+            else                   o.best = Math.min(o.best || o.entry, price);
+            o.trail_stop = o.side === 'long'
+              ? o.best * (1 - 0.015)   // 1.5% trail
+              : o.best * (1 + 0.015);
+          }
           if (o.side === 'long') {
-            if (price >= o.tp)      { exit = o.tp; outcome = 'TP'; }
-            else if (price <= o.sl) { exit = o.sl; outcome = 'SL'; }
+            if (price <= o.sl)                       { exit = o.sl; outcome = 'SL'; }
+            else if (!o.partial_taken && price >= o.tp) {
+              // First TP hit — macro-aware action
+              if (o.macro_aligned) {
+                // Take 50%, move SL to BE, start trailing
+                const half = +(o.size_usd * 0.5).toFixed(4);
+                const bankedPnlPct = (o.tp - o.entry) / o.entry;
+                const banked = +(half * bankedPnlPct).toFixed(4);
+                state.equity = +(state.equity + banked).toFixed(4);
+                state.trades.push({
+                  symbol: sym, side: o.side, timeframe: o.timeframe,
+                  entry: o.entry, exit: +o.tp.toFixed(4),
+                  entry_time: o.entry_time, exit_time: nowSec(),
+                  pnl_pct: +(bankedPnlPct * 100).toFixed(3),
+                  pnl_usd: banked, outcome: 'TP-50%', win: banked > 0,
+                  size_usd: half, tp: o.tp, sl: o.sl,
+                  macro: o.macro, origin: 'live',
+                });
+                state.equityCurve.push({ time: nowSec(), equity: state.equity });
+                o.size_usd = o.size_usd - half;
+                o.sl = o.entry;         // move SL to break-even
+                o.partial_taken = true;
+                o.trailing = true;
+                o.best = price;
+                save(state);
+                continue;
+              } else if (o.macro === 'BEAR') {
+                exit = o.tp; outcome = 'TP';
+              } else {
+                exit = o.tp; outcome = 'TP';
+              }
+            }
+            else if (o.trailing && price <= o.trail_stop) { exit = o.trail_stop; outcome = 'Trail'; }
           } else {
-            if (price <= o.tp)      { exit = o.tp; outcome = 'TP'; }
-            else if (price >= o.sl) { exit = o.sl; outcome = 'SL'; }
-          }
-          // Reverse signal check
-          if (!exit) {
-            const sameSym = firing.find(f => f.symbol === o.symbol && f.side !== o.side);
-            if (sameSym) { exit = price; outcome = 'Reverse'; }
-          }
-          if (exit !== null) {
-            const direction = o.side === 'long' ? 1 : -1;
-            const pnlPct = direction * (exit - o.entry) / o.entry;
-            const pnlUsd = +(o.size_usd * pnlPct).toFixed(4);
-            state.equity = +(state.equity + pnlUsd).toFixed(4);
-            state.trades.push({
-              symbol: o.symbol,
-              side: o.side,
-              entry: o.entry,
-              exit: +exit.toFixed(4),
-              entry_time: o.entry_time,
-              exit_time: nowSec(),
-              pnl_pct: +(pnlPct * 100).toFixed(3),
-              pnl_usd: pnlUsd,
-              outcome,
-              win: pnlUsd > 0,
-              size_usd: o.size_usd,
-              tp: o.tp,
-              sl: o.sl,
-              origin: 'live',
-            });
-            state.equityCurve.push({ time: nowSec(), equity: state.equity });
-            state.open = null;
+            if (price >= o.sl)                       { exit = o.sl; outcome = 'SL'; }
+            else if (!o.partial_taken && price <= o.tp) {
+              if (o.macro_aligned) {
+                const half = +(o.size_usd * 0.5).toFixed(4);
+                const bankedPnlPct = (o.entry - o.tp) / o.entry;
+                const banked = +(half * bankedPnlPct).toFixed(4);
+                state.equity = +(state.equity + banked).toFixed(4);
+                state.trades.push({
+                  symbol: sym, side: o.side, timeframe: o.timeframe,
+                  entry: o.entry, exit: +o.tp.toFixed(4),
+                  entry_time: o.entry_time, exit_time: nowSec(),
+                  pnl_pct: +(bankedPnlPct * 100).toFixed(3),
+                  pnl_usd: banked, outcome: 'TP-50%', win: banked > 0,
+                  size_usd: half, tp: o.tp, sl: o.sl,
+                  macro: o.macro, origin: 'live',
+                });
+                state.equityCurve.push({ time: nowSec(), equity: state.equity });
+                o.size_usd = o.size_usd - half;
+                o.sl = o.entry;
+                o.partial_taken = true;
+                o.trailing = true;
+                o.best = price;
+                save(state);
+                continue;
+              } else {
+                exit = o.tp; outcome = 'TP';
+              }
+            }
+            else if (o.trailing && price >= o.trail_stop) { exit = o.trail_stop; outcome = 'Trail'; }
           }
         }
+
+        // (c) Time-based exit (per-TF max hold)
+        if (!exit) {
+          if (nowSec() >= o.max_hold_until) { exit = price; outcome = 'Timeout'; }
+        }
+
+        // (d) Reverse signal on same TF
+        if (!exit) {
+          const rev = firing.find(f =>
+            f.symbol === sym && f.timeframe === o.timeframe && f.side !== o.side);
+          if (rev) { exit = price; outcome = 'Reverse'; }
+        }
+
+        if (exit !== null) closePosition(state, sym, exit, outcome);
       }
 
-      // --- If flat, look for a new entry ---
-      if (!state.open) {
-        for (const f of firing) {
-          if (!['SOL', 'BTC'].includes(f.symbol)) continue;
-          if (!['1h'].includes(f.timeframe)) continue;
-          const sym = f.symbol;
-          const pInfo = prices[sym + '/USD'];
-          if (!pInfo) continue;
-          const entry = pInfo.price;
-          const side = f.side;
-          const mid = f.bb_mid, lower = f.bb_lower, upper = f.bb_upper;
-          if (!mid || !lower || !upper) continue;
-          let tp, sl;
-          if (side === 'long') {
-            tp = mid;
-            sl = Math.min(lower - (mid - lower) * 0.25, entry * 0.997);
-            if (tp <= entry) continue;
-          } else {
-            tp = mid;
-            sl = Math.max(upper + (upper - mid) * 0.25, entry * 1.003);
-            if (tp >= entry) continue;
-          }
-          const size_usd = +(state.equity * RISK_PCT / 100).toFixed(4);
-          state.open = {
-            symbol: sym, side, entry,
-            tp: +tp.toFixed(4), sl: +sl.toFixed(4),
-            entry_time: nowSec(),
-            size_usd,
-          };
-          break;
+      // --- 2. New entries — scan all TFs, one position per symbol max ---
+      for (const f of firing) {
+        const sym = f.symbol;
+        if (!['SOL', 'BTC'].includes(sym)) continue;
+        if (!ACTIVE_TFS.includes(f.timeframe)) continue;
+        if (state.openPositions[sym]) continue;        // already have a position for this symbol
+        const price = prices[sym + '/USD']?.price;
+        if (!price) continue;
+        const rule = TF_RULES[f.timeframe];
+        const mid = f.bb_mid, lower = f.bb_lower, upper = f.bb_upper;
+        if (!mid || !lower || !upper) continue;
+
+        // News override on entries: don't open against very recent adverse sentiment
+        const ns = newsBySym[sym];
+        if (ns && ns.count >= 2) {
+          if (f.side === 'long' && ns.score <= -3) continue;
+          if (f.side === 'short' && ns.score >= 3) continue;
         }
+
+        let tp, sl;
+        if (f.side === 'long') {
+          tp = mid;
+          sl = Math.min(lower - (mid - lower) * 0.25, price * (1 - rule.sl_min_pct));
+          if (tp <= price) continue;
+        } else {
+          tp = mid;
+          sl = Math.max(upper + (upper - mid) * 0.25, price * (1 + rule.sl_min_pct));
+          if (tp >= price) continue;
+        }
+
+        // Macro overlay
+        const mb = macroBias[sym] || { bias: 'NEUTRAL' };
+        const aligned = (f.side === 'long'  && mb.bias === 'BULL') ||
+                        (f.side === 'short' && mb.bias === 'BEAR');
+        const holdMultiplier = aligned ? 2 : 1;
+
+        const size_usd = +(state.equity * RISK_PCT / 100).toFixed(4);
+        state.openPositions[sym] = {
+          symbol: sym, side: f.side, timeframe: f.timeframe,
+          entry: price, tp: +tp.toFixed(4), sl: +sl.toFixed(4),
+          entry_time: nowSec(),
+          max_hold_until: nowSec() + (rule.max_hold_min * 60 * holdMultiplier),
+          size_usd,
+          macro: mb.bias,
+          macro_aligned: aligned,
+          partial_taken: false,
+          trailing: false,
+          best: price,
+          trail_stop: null,
+        };
       }
 
       state.lastTick = nowSec();
@@ -4883,9 +5043,13 @@ OLD_BLOCK_END */
       const pnlUsdStr = pnlSign + '$' + Math.abs(t.pnl_usd).toFixed(4);
       const pctStr = (t.pnl_pct >= 0 ? '+' : '') + t.pnl_pct.toFixed(2) + '%';
       const cls = t.pnl_pct >= 0 ? 'pos' : 'neg';
+      const tf = t.timeframe || '1h';
+      const macroTag = t.macro && t.macro !== 'NEUTRAL'
+        ? `<span class="macro-${t.macro.toLowerCase()}">${t.macro[0]}</span>` : '';
       return `<tr class="hist-row">
         <td>${fmtTime(t.exit_time)} ${tag}</td>
-        <td>${t.symbol}</td>
+        <td>${t.symbol} ${macroTag}</td>
+        <td>${tf}</td>
         <td><span class="tag ${t.side}">${t.side}</span></td>
         <td>$${t.entry.toFixed(2)}</td>
         <td>$${t.exit.toFixed(2)}</td>
@@ -4893,27 +5057,74 @@ OLD_BLOCK_END */
           <div class="pnl-pct">${pctStr}</div>
           <div class="pnl-usd">${pnlUsdStr}</div>
         </td>
-        <td><span class="tag ${t.outcome.toLowerCase()}">${t.outcome}</span></td>
+        <td><span class="tag ${t.outcome.toLowerCase().replace(/[^a-z]/g,'')}">${t.outcome}</span></td>
       </tr>`;
     }).join('');
     tbody.innerHTML = rows;
 
-    // --- Open position indicator in the panel-meta area ---
-    if (state.open) {
-      const o = state.open;
-      const metaEl = document.querySelector('[data-panel-id="history"] .panel-meta');
-      if (metaEl && !metaEl.querySelector('.open-pos-indicator')) {
-        const indicator = document.createElement('div');
-        indicator.className = 'open-pos-indicator';
-        metaEl.appendChild(indicator);
+    // --- Open positions indicator ---
+    const openSyms = Object.keys(state.openPositions || {});
+    const metaEl = document.querySelector('[data-panel-id="history"] .panel-meta');
+    if (metaEl) {
+      let ind = metaEl.querySelector('.open-pos-indicator');
+      if (openSyms.length) {
+        if (!ind) { ind = document.createElement('div'); ind.className = 'open-pos-indicator'; metaEl.appendChild(ind); }
+        ind.innerHTML = openSyms.map(s => {
+          const o = state.openPositions[s];
+          return `🟢 ${o.symbol} ${o.side} ${o.timeframe} @ $${o.entry.toFixed(2)}`;
+        }).join('<br>');
+      } else if (ind) {
+        ind.remove();
       }
-      const ind = metaEl?.querySelector('.open-pos-indicator');
-      if (ind) {
-        ind.textContent = '🟢 Open: ' + o.symbol + ' ' + o.side + ' @ $' + o.entry.toFixed(2);
-      }
-    } else {
-      document.querySelector('[data-panel-id="history"] .open-pos-indicator')?.remove();
     }
+
+    // Also keep Strategy Rules card updated
+    renderStrategyCard();
+  }
+
+  // --- Strategy Rules card (live macro bias + per-TF rules) ---
+  function renderStrategyCard() {
+    const card = document.getElementById('strategy-rules-card');
+    if (!card) return;
+    const biasChip = (b) => {
+      if (b === 'BULL')    return '<span class="bias-chip bias-bull">BULL</span>';
+      if (b === 'BEAR')    return '<span class="bias-chip bias-bear">BEAR</span>';
+      return '<span class="bias-chip bias-neutral">NEUTRAL</span>';
+    };
+    const sol = macroBias.SOL || {}, btc = macroBias.BTC || {};
+    card.innerHTML = `
+      <div class="sr-head">
+        <div class="sr-title">Strategy Rules · Live</div>
+        <div class="sr-sub">Macro bias on 4h reference TF · thresholds from last 90 days</div>
+      </div>
+      <div class="sr-macro">
+        <div class="sr-macro-row">
+          <span class="sr-sym">SOL</span>
+          ${biasChip(sol.bias)}
+          <span class="sr-slope">slope ${(sol.slope_pct ?? 0).toFixed(4)}%/bar</span>
+          <span class="sr-pct">(${(sol.percentile ?? 50).toFixed(0)}th pct)</span>
+        </div>
+        <div class="sr-macro-row">
+          <span class="sr-sym">BTC</span>
+          ${biasChip(btc.bias)}
+          <span class="sr-slope">slope ${(btc.slope_pct ?? 0).toFixed(4)}%/bar</span>
+          <span class="sr-pct">(${(btc.percentile ?? 50).toFixed(0)}th pct)</span>
+        </div>
+      </div>
+      <div class="sr-tfs">
+        <div class="sr-tf-head">Per-timeframe exit rules</div>
+        <div class="sr-tf-row"><span>5m scalp</span><span>Max hold: 100 min · SL floor: 0.25%</span></div>
+        <div class="sr-tf-row"><span>15m swing</span><span>Max hold: 5h · SL floor: 0.50%</span></div>
+        <div class="sr-tf-row"><span>1h position</span><span>Max hold: 24h · SL floor: 0.80%</span></div>
+      </div>
+      <div class="sr-overlay">
+        <div class="sr-ov-head">Macro overlay on exits</div>
+        <div class="sr-ov">• With macro trend → bank 50% at mid-band, trail the rest, 2× hold time</div>
+        <div class="sr-ov">• Against macro trend → full exit at mid-band (no greed)</div>
+        <div class="sr-ov">• Neutral → full exit at mid-band</div>
+        <div class="sr-ov">• <b>News override</b>: score ≤ −3 on recent news exits longs; ≥ +3 exits shorts</div>
+      </div>
+    `;
   }
 
   async function run() {
@@ -4937,6 +5148,9 @@ OLD_BLOCK_END */
     window.__paperReset = () => { localStorage.removeItem(KEY); location.reload(); };
 
     try { render(state); } catch (e) { console.error('[paperTrader] render failed', e); }
+    // Macro refresh every 5 min, tick every 60s
+    try { await refreshMacroBias(); } catch (e) { console.error('[macro] boot', e); }
+    setInterval(refreshMacroBias, 300000);
     try { tick(state); } catch (e) { console.error('[paperTrader] first tick failed', e); }
     setInterval(() => { try { tick(state); } catch (e) { console.error('[paperTrader] tick failed', e); } }, TICK_MS);
 
@@ -4961,6 +5175,56 @@ OLD_BLOCK_END */
     /* Per-trade P&L cell shows % above $ amount */
     .hist-row .pnl-pct { font-weight: 600; }
     .hist-row .pnl-usd { font-size: 10px; opacity: 0.75; font-weight: 500; margin-top: 1px; }
+
+    /* Macro flag beside symbol in trade rows */
+    .macro-bull, .macro-bear {
+      font-size: 9px; padding: 1px 4px; border-radius: 3px;
+      font-weight: 700; margin-left: 4px; vertical-align: middle;
+    }
+    .macro-bull { background: rgba(34,197,94,0.15); color: #22c55e; }
+    .macro-bear { background: rgba(239,68,68,0.15); color: #ef4444; }
+    .tag.tp50     { background: rgba(34,197,94,0.22); color: #22c55e; }
+    .tag.news     { background: rgba(245,158,11,0.18); color: #f59e0b; }
+    .tag.trail    { background: rgba(167,139,250,0.18); color: #a78bfa; }
+
+    /* Strategy Rules card */
+    .strategy-rules {
+      margin: 18px 0;
+      padding: 16px 18px;
+      background: rgba(139,92,246,0.05);
+      border: 1px solid rgba(139,92,246,0.18);
+      border-radius: 12px;
+    }
+    .sr-head { margin-bottom: 14px; }
+    .sr-title {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: #a78bfa; font-weight: 700;
+    }
+    .sr-sub { font-size: 12px; color: var(--text-faint); margin-top: 3px; }
+    .sr-macro { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    .sr-macro-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+    .sr-sym { font-weight: 700; min-width: 40px; }
+    .sr-slope { color: var(--text-dim); font-family: var(--font-mono); font-size: 11.5px; }
+    .sr-pct { color: var(--text-faint); font-size: 11px; }
+    .bias-chip {
+      padding: 2px 8px; border-radius: 999px; font-size: 10px;
+      font-weight: 700; letter-spacing: 0.08em;
+    }
+    .bias-bull    { background: rgba(34,197,94,0.15);  color: #22c55e; }
+    .bias-bear    { background: rgba(239,68,68,0.15);  color: #ef4444; }
+    .bias-neutral { background: rgba(148,163,184,0.15); color: #94a3b8; }
+    .sr-tf-head, .sr-ov-head {
+      font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase;
+      color: var(--text-faint); margin-bottom: 8px; font-weight: 600;
+    }
+    .sr-tf-row {
+      display: flex; justify-content: space-between;
+      font-size: 12px; padding: 5px 0;
+      color: var(--text-dim);
+    }
+    .sr-tf-row span:first-child { color: var(--text); font-weight: 600; }
+    .sr-overlay { margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08); }
+    .sr-ov { font-size: 12px; color: var(--text-dim); padding: 3px 0; line-height: 1.5; }
 
     /* ============================================================ */
     /* JUPITER-STYLE MOBILE: hero header per view, big touch, flow   */
