@@ -1341,10 +1341,10 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
     <div class="header-actions">
       <span class="status-pill"><span class="status-pill-dot" aria-hidden="true"></span><span id="live-tag">Live · Jupiter</span></span>
       <div class="network-toggle" role="radiogroup" aria-label="Network">
-        <button type="button" class="nw-btn active" data-nw="devnet" title="Solana devnet — free airdropped SOL for testing">DEVNET</button>
-        <button type="button" class="nw-btn" data-nw="mainnet" title="Solana mainnet — real money">MAINNET</button>
+        <button type="button" class="nw-btn active" data-nw="devnet" title="Devnet — read-only testing (Jupiter devnet routing is stale and shouldn't be trusted for real swaps)">DEVNET · READ-ONLY</button>
+        <button type="button" class="nw-btn" data-nw="mainnet" title="Mainnet — live Jupiter swaps on your real wallet">MAINNET</button>
       </div>
-      <button class="btn-airdrop" type="button" id="btn-airdrop" title="Request 1 SOL on devnet (max 2 SOL/day)">+1 SOL</button>
+      <button class="btn-airdrop" type="button" id="btn-airdrop" title="Request 2 SOL on devnet (max 2 SOL/day from Solana faucet)">+2 SOL</button>
       <div class="mode-switch" role="tablist" aria-label="Trading mode">
         <button class="on" type="button" data-mode="cruise">Cruise</button>
         <button type="button" data-mode="pro">Pro</button>
@@ -1400,9 +1400,9 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
       <div class="stat-delta" id="stat-open-sub">of 2 max (SOL · BTC)</div>
     </div>
     <div class="stat">
-      <div class="stat-label">Win rate · live paper</div>
+      <div class="stat-label">Win rate</div>
       <div class="stat-value" id="stat-winrate">—</div>
-      <div class="stat-delta" id="stat-winrate-sub">—</div>
+      <div class="stat-delta" id="stat-winrate-sub">Live rows only when available</div>
     </div>
   </section>
 
@@ -1471,6 +1471,20 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
             <label class="ab-tf"><input type="checkbox" value="5m" checked><span>5m scalp</span><em>fast · 100min max hold</em></label>
             <label class="ab-tf"><input type="checkbox" value="15m" checked><span>15m swing</span><em>medium · 5h max hold</em></label>
             <label class="ab-tf"><input type="checkbox" value="1h" checked><span>1h position</span><em>slow · 24h max hold</em></label>
+          </div>
+        </div>
+
+        <div class="ab-section">
+          <div class="ab-label">Amount to allocate</div>
+          <div class="ab-amount-row">
+            <div class="ab-amount-input">
+              <span class="ab-dollar">$</span>
+              <input type="number" id="ab-amount" value="10" min="1" step="0.5">
+            </div>
+            <button type="button" class="ab-use-wallet" id="ab-use-wallet">Use full wallet</button>
+          </div>
+          <div class="ab-amount-hint" id="ab-amount-hint">
+            Starting equity for the paper run · 5% per trade = $0.50 per entry
           </div>
         </div>
 
@@ -2319,6 +2333,36 @@ function onWalletConnected(pubkey) {
   document.getElementById('wallet-addr').textContent = truncateAddr(pubkey);
   document.body.setAttribute('data-wallet', pubkey);
   fetchWalletBalance(pubkey);
+  // Audit v2 fix H: detect Phantom-vs-app network mismatch
+  checkNetworkMismatch(pubkey).catch(e => console.warn('[net] check failed', e));
+}
+
+async function checkNetworkMismatch(pubkey) {
+  const expected = document.body.getAttribute('data-network') || 'devnet';
+  const other = expected === 'devnet' ? 'mainnet' : 'devnet';
+  try {
+    const [here, there] = await Promise.all([
+      fetch('/api/wallet/' + pubkey + '?network=' + expected).then(r => r.json()),
+      fetch('/api/wallet/' + pubkey + '?network=' + other).then(r => r.json()),
+    ]);
+    const hereHasFunds   = (here.sol_balance  || 0) > 0.001;
+    const thereHasFunds  = (there.sol_balance || 0) > 0.001;
+    showNetBanner(!hereHasFunds && thereHasFunds
+      ? `Your Phantom looks like it's on ${other.toUpperCase()} (0.001+ SOL there, 0 here on ${expected.toUpperCase()}). Open Phantom → Settings → Developer Settings → switch to ${expected.toUpperCase()} to use this UI.`
+      : null);
+  } catch (e) { /* silent */ }
+}
+
+function showNetBanner(msg) {
+  let banner = document.getElementById('net-mismatch-banner');
+  if (!msg) { banner?.remove(); return; }
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'net-mismatch-banner';
+    banner.style.cssText = 'position:sticky;top:0;z-index:100;padding:10px 16px;background:linear-gradient(135deg,rgba(245,158,11,0.95),rgba(239,68,68,0.85));color:#000;font-weight:700;font-size:13px;text-align:center;letter-spacing:0.02em;border-bottom:2px solid rgba(0,0,0,0.3);';
+    document.body.insertBefore(banner, document.body.firstChild);
+  }
+  banner.textContent = '⚠ ' + msg;
 }
 
 function onWalletDisconnected() {
@@ -4700,36 +4744,74 @@ OLD_BLOCK_END */
     };
   }
 
-  // --- Macro bias refresher ---
+  // --- Macro bias refresher (per-TF reference: 5m→1h, 15m→4h, 1h→1d) ---
+  // Audit v2 fix: 4h for 5m was 40h context for a 100min hold — nonsense.
+  // Rule: reference TF ≈ 4-8× the entry TF.
+  const MACRO_REF = { '5m': '1h', '15m': '4h', '1h': '1d' };
   async function refreshMacroBias() {
     try {
-      const data = await fetchJson('/api/macro?symbols=SOL,BTC&tf=4h');
-      macroBias = { SOL: data.SOL, BTC: data.BTC };
-      // Update strategy rules card
+      const refs = [...new Set(Object.values(MACRO_REF))];   // ['1h','4h','1d']
+      const results = await Promise.all(
+        refs.map(tf => fetchJson('/api/macro?symbols=SOL,BTC&tf=' + tf)
+                       .then(d => ({ tf, data: d }))
+                       .catch(() => ({ tf, data: {} })))
+      );
+      // Shape: macroBias[entryTF][symbol] = {bias, slope_pct, percentile, ...}
+      macroBias = {};
+      for (const [entryTF, refTF] of Object.entries(MACRO_REF)) {
+        const match = results.find(r => r.tf === refTF);
+        macroBias[entryTF] = {
+          SOL: match?.data?.SOL,
+          BTC: match?.data?.BTC,
+          _refTF: refTF,
+        };
+      }
       const card = document.getElementById('strategy-rules-card');
       if (card) renderStrategyCard();
     } catch (e) { console.warn('[macro]', e); }
   }
 
-  // --- News override: per-symbol sentiment from very recent articles ---
+  // --- News override: per-symbol sentiment, DEDUPED across syndicating sources ---
+  // Audit v2 fix: one SEC story syndicated by Decrypt+CT+Defiant+TheBlock
+  // was previously counted 4x, triggering false forced exits.
+  function normTitle(title) {
+    // Lowercase, strip punctuation, drop short words + common source suffixes,
+    // keep first 8 significant tokens, sort them → stable dedup key.
+    const stop = new Set(['the','a','an','to','of','in','on','for','and','or','by','at','with','is','as','its','be','will','are']);
+    return (title || '')
+      .toLowerCase()
+      .replace(/[^\w\s]/g, ' ')
+      .split(/\s+/)
+      .filter(w => w.length > 2 && !stop.has(w))
+      .slice(0, 8)
+      .sort()
+      .join(' ');
+  }
   async function newsSignal() {
     try {
       const d = await fetchJson('/api/news');
       const nowS = nowSec();
       const RECENT = 1800; // 30 min
-      const bySym = {};  // SOL: {count, totalScore, headlines}
+      const bySym = {};
       const pos = new Set(['surge','rally','soar','gain','jump','pump','bullish','breakthrough','record','boom','advance','win','approve','adopt']);
       const neg = new Set(['crash','dump','plunge','fall','drop','bearish','sell','loss','decline','slump','tumble','sink','hack','exploit','ban','sue','sec','fraud']);
+
+      const seenKeys = new Set();
+      const dedupedArticles = [];
       for (const a of (d.articles || [])) {
         if (!a.published_on || (nowS - a.published_on) > RECENT) continue;
+        const key = normTitle(a.title);
+        if (seenKeys.has(key)) continue;    // already counted this story
+        seenKeys.add(key);
+        dedupedArticles.push(a);
+      }
+
+      for (const a of dedupedArticles) {
         const tickers = (a.tokens || []).map(t => t.symbol);
         if (!tickers.length) continue;
         const words = (a.title + ' ' + a.body).toLowerCase().split(/[^\w]+/);
         let score = 0;
-        for (const w of words) {
-          if (pos.has(w)) score++;
-          if (neg.has(w)) score--;
-        }
+        for (const w of words) { if (pos.has(w)) score++; if (neg.has(w)) score--; }
         for (const sym of tickers) {
           if (!bySym[sym]) bySym[sym] = { score: 0, count: 0, items: [] };
           bySym[sym].score += score;
@@ -4747,20 +4829,27 @@ OLD_BLOCK_END */
     return r.json();
   }
 
+  // Audit v2 fix: realistic Jupiter fees — 0.3% per swap × 2 swaps (enter + exit)
+  const FEE_PER_SWAP = 0.003;
+  const COOLDOWN_SEC = 900;  // 15min lockout per symbol after close
+
   function closePosition(state, sym, exit, outcome) {
     const o = state.openPositions[sym];
     if (!o) return;
     const direction = o.side === 'long' ? 1 : -1;
-    const pnlPct = direction * (exit - o.entry) / o.entry;
-    const pnlUsd = +(o.size_usd * pnlPct).toFixed(4);
+    const grossPct = direction * (exit - o.entry) / o.entry;
+    const grossUsd = o.size_usd * grossPct;
+    const feesUsd = o.size_usd * FEE_PER_SWAP * 2;  // round-trip
+    const pnlUsd = +(grossUsd - feesUsd).toFixed(4);
+    const pnlPct = +((pnlUsd / o.size_usd) * 100).toFixed(3);
     state.equity = +(state.equity + pnlUsd).toFixed(4);
     state.trades.push({
-      symbol: o.symbol, side: o.side,
-      timeframe: o.timeframe,
+      symbol: o.symbol, side: o.side, timeframe: o.timeframe,
       entry: o.entry, exit: +exit.toFixed(4),
       entry_time: o.entry_time, exit_time: nowSec(),
-      pnl_pct: +(pnlPct * 100).toFixed(3),
+      pnl_pct: pnlPct,
       pnl_usd: pnlUsd,
+      fees_usd: +feesUsd.toFixed(4),
       outcome,
       win: pnlUsd > 0,
       size_usd: o.size_usd,
@@ -4769,6 +4858,9 @@ OLD_BLOCK_END */
       origin: 'live',
     });
     state.equityCurve.push({ time: nowSec(), equity: state.equity });
+    // C: per-symbol cooldown after close
+    state.cooldowns = state.cooldowns || {};
+    state.cooldowns[sym] = nowSec() + COOLDOWN_SEC;
     delete state.openPositions[sym];
   }
 
@@ -4789,11 +4881,11 @@ OLD_BLOCK_END */
 
         let exit = null, outcome = null;
 
-        // (a) News override: strong adverse news → exit now
+        // (a) News override (post-dedup: |score| >= 2 with count >= 2)
         const ns = newsBySym[sym];
         if (ns && ns.count >= 2) {
-          if (o.side === 'long' && ns.score <= -3) { exit = price; outcome = 'News'; }
-          else if (o.side === 'short' && ns.score >= 3) { exit = price; outcome = 'News'; }
+          if (o.side === 'long' && ns.score <= -2) { exit = price; outcome = 'News'; }
+          else if (o.side === 'short' && ns.score >= 2) { exit = price; outcome = 'News'; }
         }
 
         // (b) TP / SL / trailing stop
@@ -4899,19 +4991,23 @@ OLD_BLOCK_END */
       for (const f of firing) {
         const sym = f.symbol;
         if (!['SOL', 'BTC'].includes(sym)) continue;
-        if (!bot.tfs.includes(f.timeframe)) continue;  // auto-bot TF filter
-        if (state.openPositions[sym]) continue;        // already have a position for this symbol
+        if (!bot.tfs.includes(f.timeframe)) continue;
+        if (state.openPositions[sym]) continue;
+        // C: cooldown check
+        state.cooldowns = state.cooldowns || {};
+        if (state.cooldowns[sym] && nowSec() < state.cooldowns[sym]) continue;
+
         const price = prices[sym + '/USD']?.price;
         if (!price) continue;
         const rule = TF_RULES[f.timeframe];
         const mid = f.bb_mid, lower = f.bb_lower, upper = f.bb_upper;
         if (!mid || !lower || !upper) continue;
 
-        // News override on entries: don't open against very recent adverse sentiment
+        // News override (post-dedup threshold: |score| >= 2 with count >= 2)
         const ns = newsBySym[sym];
         if (ns && ns.count >= 2) {
-          if (f.side === 'long' && ns.score <= -3) continue;
-          if (f.side === 'short' && ns.score >= 3) continue;
+          if (f.side === 'long' && ns.score <= -2) continue;
+          if (f.side === 'short' && ns.score >= 2) continue;
         }
 
         let tp, sl;
@@ -4925,8 +5021,8 @@ OLD_BLOCK_END */
           if (tp >= price) continue;
         }
 
-        // Macro overlay
-        const mb = macroBias[sym] || { bias: 'NEUTRAL' };
+        // Macro overlay — pick the ref TF for THIS entry TF, not a global 4h
+        const mb = (macroBias[f.timeframe] && macroBias[f.timeframe][sym]) || { bias: 'NEUTRAL' };
         const aligned = (f.side === 'long'  && mb.bias === 'BULL') ||
                         (f.side === 'short' && mb.bias === 'BEAR');
         const holdMultiplier = aligned ? 2 : 1;
@@ -5143,10 +5239,21 @@ OLD_BLOCK_END */
         : 'None right now';
     }
     if (sel('stat-winrate') && state.trades.length) {
-      const wr = state.trades.filter(t => t.win).length / state.trades.length * 100;
-      sel('stat-winrate').textContent = wr.toFixed(0) + '%';
-      sel('stat-winrate').className = wr >= 50 ? 'stat-value pos' : 'stat-value neg';
-      sel('stat-winrate-sub').textContent = state.trades.length + ' trades ($10 paper)';
+      // Audit v2 fix: compute win rate from LIVE rows only, not backtest seed.
+      // If no live yet, show backtest and label it clearly.
+      const live = state.trades.filter(t => t.origin === 'live');
+      const back = state.trades.filter(t => t.origin === 'seed');
+      if (live.length) {
+        const wr = live.filter(t => t.win).length / live.length * 100;
+        sel('stat-winrate').textContent = wr.toFixed(0) + '%';
+        sel('stat-winrate').className = wr >= 50 ? 'stat-value pos' : 'stat-value neg';
+        sel('stat-winrate-sub').textContent = live.length + ' LIVE paper trades';
+      } else if (back.length) {
+        const wr = back.filter(t => t.win).length / back.length * 100;
+        sel('stat-winrate').textContent = wr.toFixed(0) + '%';
+        sel('stat-winrate').className = 'stat-value';
+        sel('stat-winrate-sub').textContent = back.length + ' backtest · 0 live yet';
+      }
     }
     if (walletPub2 && sel('stat-wallet')) {
       const nw = document.body.getAttribute('data-network') || 'devnet';
@@ -5240,6 +5347,29 @@ OLD_BLOCK_END */
     // Expose debug handles IMMEDIATELY so you can inspect even if render fails
     window.__paperState = () => state;
     window.__paperReset = () => { localStorage.removeItem(KEY); location.reload(); };
+    // Reseed to a new starting equity (called by the Activate Bot flow).
+    // Archives current trades under a timestamped key, then resets equity + open positions.
+    window.__paperReseed = (newStarting) => {
+      try {
+        const archiveKey = 'nomad_paper_archive_' + nowSec();
+        localStorage.setItem(archiveKey, JSON.stringify({
+          archived_at: nowSec(),
+          starting: state.starting,
+          equity: state.equity,
+          trades: state.trades,
+        }));
+      } catch (e) {}
+      state.starting = newStarting;
+      state.equity = newStarting;
+      state.startedAt = nowSec();
+      state.trades = [];
+      state.equityCurve = [{ time: nowSec(), equity: newStarting }];
+      state.openPositions = {};
+      state.lastTick = nowSec();
+      save(state);
+      render(state);
+      console.log('[paperTrader] reseeded to $' + newStarting);
+    };
 
     try { render(state); } catch (e) { console.error('[paperTrader] render failed', e); }
     // Macro refresh every 5 min, tick every 60s
@@ -5385,9 +5515,47 @@ OLD_BLOCK_END */
       color: #22c55e; font-weight: 700;
     }
 
+    .ab-amount-row {
+      display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: stretch;
+    }
+    .ab-amount-input {
+      display: flex; align-items: center; gap: 8px;
+      padding: 12px 16px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(34,211,238,0.3);
+      border-radius: 10px;
+    }
+    .ab-dollar { color: #22d3ee; font-size: 20px; font-weight: 700; }
+    #ab-amount {
+      background: transparent; border: none; outline: none;
+      color: #fff; font-size: 24px; font-weight: 700;
+      font-family: inherit; font-variant-numeric: tabular-nums;
+      flex: 1; width: 100%;
+    }
+    #ab-amount::-webkit-outer-spin-button, #ab-amount::-webkit-inner-spin-button {
+      -webkit-appearance: none; margin: 0;
+    }
+    .ab-use-wallet {
+      padding: 10px 16px; font-size: 11px; font-weight: 700;
+      letter-spacing: 0.1em; text-transform: uppercase;
+      background: rgba(139,92,246,0.15); color: #a78bfa;
+      border: 1px solid rgba(139,92,246,0.3);
+      border-radius: 10px; cursor: pointer;
+      font-family: inherit;
+      transition: background 0.15s;
+    }
+    .ab-use-wallet:hover { background: rgba(139,92,246,0.25); }
+    .ab-use-wallet:disabled { opacity: 0.4; cursor: not-allowed; }
+    .ab-amount-hint {
+      font-size: 11px; color: var(--text-faint);
+      margin-top: 8px; font-variant-numeric: tabular-nums;
+    }
+
     @media (max-width: 1024px) {
       .ab-dur-row { grid-template-columns: 1fr 1fr; }
       .ab-mode-row { grid-template-columns: 1fr; }
+      .ab-amount-row { grid-template-columns: 1fr; }
+      #ab-amount { font-size: 22px; }
     }
 
     /* Macro flag beside symbol in trade rows */
@@ -5524,24 +5692,67 @@ window.__autobot = {
   active: false,
   tfs: ['5m', '15m', '1h'],
   mode: 'paper',
-  until: 0,  // unix sec; 0 = until stopped
+  until: 0,            // unix sec; 0 = until stopped
+  amount: 10,          // USD allocated for the run
 };
 
 (function initAutoBot() {
-  const KEY = 'nomad_autobot_v1';
+  const KEY = 'nomad_autobot_v2';
 
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(KEY) || '{}');
-      if (s.until && s.until > Math.floor(Date.now()/1000)) {
-        window.__autobot = { active: true, tfs: s.tfs || ['5m','15m','1h'], mode: s.mode || 'paper', until: s.until };
-      } else if (s.until === 0 && s.active) {
-        window.__autobot = { active: true, tfs: s.tfs || ['5m','15m','1h'], mode: s.mode || 'paper', until: 0 };
+      if (s.active && (s.until === 0 || s.until > Math.floor(Date.now()/1000))) {
+        window.__autobot = {
+          active: true,
+          tfs: s.tfs || ['5m','15m','1h'],
+          mode: s.mode || 'paper',
+          until: s.until || 0,
+          amount: s.amount || 10,
+        };
       }
     } catch (e) {}
   }
   function save() {
     localStorage.setItem(KEY, JSON.stringify(window.__autobot));
+  }
+
+  // Keep the per-trade hint updated as the amount input changes
+  function updateHint() {
+    const amt = parseFloat(document.getElementById('ab-amount')?.value) || 0;
+    const perTrade = (amt * 0.05).toFixed(2);
+    const hint = document.getElementById('ab-amount-hint');
+    if (hint) {
+      hint.textContent = `Starting equity for the paper run · 5% per trade = $${perTrade} per entry`;
+    }
+  }
+
+  async function useFullWallet() {
+    const pub = document.body.getAttribute('data-wallet');
+    if (!pub) { alert('Connect your Phantom wallet first.'); return; }
+    const nw = document.body.getAttribute('data-network') || 'devnet';
+    const btn = document.getElementById('ab-use-wallet');
+    btn.disabled = true;
+    btn.textContent = '…fetching';
+    try {
+      const r = await fetch('/api/wallet/' + pub + '?network=' + nw);
+      const w = await r.json();
+      let usd = w.total_usd || 0;
+      // Defensive: if total_usd is 0 but sol_balance > 0, compute from SOL
+      if (usd === 0 && w.sol_balance > 0 && w.sol_price_usd > 0) {
+        usd = w.sol_balance * w.sol_price_usd + (w.usdc_balance || 0);
+      }
+      if (usd > 0) {
+        document.getElementById('ab-amount').value = usd.toFixed(2);
+        updateHint();
+      } else {
+        alert('Wallet balance returned $0. Check devnet airdrop or SOL price.');
+      }
+    } catch (e) {
+      alert('Wallet fetch failed: ' + e.message);
+    }
+    btn.disabled = false;
+    btn.textContent = 'Use full wallet';
   }
 
   function fmtCountdown(sec) {
@@ -5571,13 +5782,13 @@ window.__autobot = {
     }
 
     if (window.__autobot.active) {
-      statusEl.textContent = 'ACTIVE';
+      statusEl.textContent = 'ACTIVE · $' + (window.__autobot.amount || 10).toFixed(2);
       statusEl.className = 'panel-meta active';
       activatePanel.style.display = 'none';
       activeBlock.hidden = false;
       const remaining = window.__autobot.until === 0 ? 0 : (window.__autobot.until - Math.floor(Date.now()/1000));
-      countdownEl.textContent = window.__autobot.until === 0 ? '∞' : fmtCountdown(remaining);
-      detailEl.textContent = `${window.__autobot.mode.toUpperCase()} · ${window.__autobot.tfs.join(' · ')}`;
+      countdownEl.textContent = window.__autobot.until === 0 ? '∞ — until stopped' : fmtCountdown(remaining);
+      detailEl.textContent = `$${(window.__autobot.amount || 10).toFixed(2)} allocated · ${window.__autobot.mode.toUpperCase()} · ${window.__autobot.tfs.join(' · ')}`;
     } else {
       statusEl.textContent = 'Idle';
       statusEl.className = 'panel-meta';
@@ -5591,13 +5802,29 @@ window.__autobot = {
     if (!checked.length) { alert('Pick at least one timeframe'); return; }
     const dur = parseInt(document.querySelector('.ab-dur input:checked').value, 10);
     const mode = document.querySelector('.ab-mode input:checked').value;
+    const amount = parseFloat(document.getElementById('ab-amount').value) || 10;
+    if (amount < 1) { alert('Amount must be at least $1'); return; }
+
+    const confirmMsg = `Activate bot with $${amount.toFixed(2)} paper equity?\n\nThis resets your paper trader to $${amount.toFixed(2)} starting capital.\nPrevious trade history will be archived (not lost).`;
+    if (!confirm(confirmMsg)) return;
+
     window.__autobot = {
       active: true,
       tfs: checked,
       mode,
       until: dur === 0 ? 0 : Math.floor(Date.now()/1000) + dur * 60,
+      amount,
     };
-    save(); render();
+    save();
+
+    // Reset paper trader to the new amount
+    if (window.__paperReseed) {
+      window.__paperReseed(amount);
+    } else {
+      // fallback — ask user to refresh
+      console.warn('[autobot] paper reseed hook not ready; refreshing');
+    }
+    render();
   }
 
   function stop() {
@@ -5608,6 +5835,14 @@ window.__autobot = {
   load();
   document.getElementById('ab-activate')?.addEventListener('click', activate);
   document.getElementById('ab-stop')?.addEventListener('click', stop);
+  document.getElementById('ab-use-wallet')?.addEventListener('click', useFullWallet);
+  document.getElementById('ab-amount')?.addEventListener('input', updateHint);
+  // Pre-populate amount from stored state if active
+  if (window.__autobot.amount && window.__autobot.amount !== 10) {
+    const el = document.getElementById('ab-amount');
+    if (el) el.value = window.__autobot.amount.toFixed(2);
+  }
+  updateHint();
   render();
   setInterval(render, 1000);
 })();

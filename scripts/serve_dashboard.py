@@ -288,7 +288,9 @@ SOLANA_RPC = SOLANA_RPC_MAINNET  # default, overridable per call
 print(f"  RPC mainnet: {'Helius' if HELIUS_KEY else 'public mainnet-beta'}")
 print(f"  RPC devnet : {'Helius' if HELIUS_KEY else 'public devnet'}")
 
-USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+USDC_MINT_MAINNET = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+USDC_MINT_DEVNET  = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"  # Circle devnet USDC
+USDC_MINT = USDC_MINT_MAINNET  # legacy alias
 SPL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 
 # Ticker icon sources
@@ -931,8 +933,8 @@ def get_wallet(pubkey: str, network: str = "mainnet") -> dict:
     sol = bal.get("value", 0) / 1e9
 
     # USDC balance (sum across all owner accounts for that mint)
-    # Devnet USDC uses the dev mint (different from mainnet USDC)
-    usdc_mint = USDC_MINT if network == "mainnet" else USDC_MINT  # same mint used
+    # Devnet USDC uses Circle's devnet mint — different from mainnet
+    usdc_mint = USDC_MINT_MAINNET if network == "mainnet" else USDC_MINT_DEVNET
     usdc = 0.0
     try:
         accounts = rpc_call(
@@ -952,8 +954,15 @@ def get_wallet(pubkey: str, network: str = "mainnet") -> dict:
     try:
         prices = fetch_prices()
         sol_price = float(prices.get("SOL/USD", {}).get("price", 0))
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"  [wallet] sol_price via fetch_prices failed: {e}", file=sys.stderr)
+    # Fallback if main prices failed — hit CoinGecko simple/price directly
+    if sol_price == 0 and sol > 0:
+        try:
+            r = _cg_get("/simple/price", params={"ids": "solana", "vs_currencies": "usd"})
+            sol_price = float(r.json().get("solana", {}).get("usd", 0))
+        except Exception as e:
+            print(f"  [wallet] sol_price fallback failed: {e}", file=sys.stderr)
 
     return {
         "pubkey": pubkey,
