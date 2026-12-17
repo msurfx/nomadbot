@@ -1454,6 +1454,57 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
 
   <section class="grid">
     <div class="col">
+      <!-- ACTIVATE BOT — autonomous paper trading toggle (Trades view) -->
+      <div class="panel" data-panel-id="autobot" data-section="trade">
+        <div class="panel-header">
+          <div class="panel-head">
+            <div class="panel-kicker k-engine">Auto-bot</div>
+            <div class="panel-title">Activate autonomous trading</div>
+            <div class="panel-desc">Choose which scalping timeframes the bot takes positions on, and for how long it stays active. Paper mode by default; flip to live when you're ready.</div>
+          </div>
+          <div class="panel-meta" id="autobot-status">Idle</div>
+        </div>
+
+        <div class="ab-section">
+          <div class="ab-label">Timeframes the bot will trade</div>
+          <div class="ab-tf-row">
+            <label class="ab-tf"><input type="checkbox" value="5m" checked><span>5m scalp</span><em>fast · 100min max hold</em></label>
+            <label class="ab-tf"><input type="checkbox" value="15m" checked><span>15m swing</span><em>medium · 5h max hold</em></label>
+            <label class="ab-tf"><input type="checkbox" value="1h" checked><span>1h position</span><em>slow · 24h max hold</em></label>
+          </div>
+        </div>
+
+        <div class="ab-section">
+          <div class="ab-label">Run for</div>
+          <div class="ab-dur-row">
+            <label class="ab-dur"><input type="radio" name="ab-dur" value="60"><span>1 hour</span></label>
+            <label class="ab-dur"><input type="radio" name="ab-dur" value="240"><span>4 hours</span></label>
+            <label class="ab-dur"><input type="radio" name="ab-dur" value="1440" checked><span>24 hours</span></label>
+            <label class="ab-dur"><input type="radio" name="ab-dur" value="0"><span>Until stopped</span></label>
+          </div>
+        </div>
+
+        <div class="ab-section">
+          <div class="ab-label">Mode</div>
+          <div class="ab-mode-row">
+            <label class="ab-mode active"><input type="radio" name="ab-mode" value="paper" checked><span>PAPER</span><em>$10 virtual — no real swaps</em></label>
+            <label class="ab-mode disabled"><input type="radio" name="ab-mode" value="live" disabled><span>LIVE (Ship 2)</span><em>Jupiter swaps on your burner</em></label>
+          </div>
+        </div>
+
+        <button type="button" id="ab-activate" class="ab-btn">ACTIVATE BOT</button>
+
+        <div id="ab-active-panel" class="ab-active-panel" hidden>
+          <div class="ab-active-head">
+            <span class="ab-pulse"></span>
+            <span>BOT ACTIVE</span>
+          </div>
+          <div class="ab-countdown" id="ab-countdown">—</div>
+          <div class="ab-detail" id="ab-detail">—</div>
+          <button type="button" id="ab-stop" class="ab-btn ab-btn-stop">STOP BOT</button>
+        </div>
+      </div>
+
       <!-- Open Trade order ticket -->
       <div class="panel" data-panel-id="open-trade" data-section="trade">
         <div class="panel-header">
@@ -4837,11 +4888,18 @@ OLD_BLOCK_END */
         if (exit !== null) closePosition(state, sym, exit, outcome);
       }
 
-      // --- 2. New entries — scan all TFs, one position per symbol max ---
+      // --- 2. New entries — only when auto-bot is active, respect its TF filter ---
+      const bot = window.__autobot || { active: false, tfs: ACTIVE_TFS };
+      if (!bot.active) {
+        state.lastTick = nowSec();
+        save(state);
+        render(state);
+        return;
+      }
       for (const f of firing) {
         const sym = f.symbol;
         if (!['SOL', 'BTC'].includes(sym)) continue;
-        if (!ACTIVE_TFS.includes(f.timeframe)) continue;
+        if (!bot.tfs.includes(f.timeframe)) continue;  // auto-bot TF filter
         if (state.openPositions[sym]) continue;        // already have a position for this symbol
         const price = prices[sym + '/USD']?.price;
         if (!price) continue;
@@ -5242,6 +5300,96 @@ OLD_BLOCK_END */
     .btn-airdrop[disabled] { opacity: 0.5; cursor: not-allowed; }
     body[data-network="mainnet"] .btn-airdrop { display: none; }
 
+    /* ========== ACTIVATE BOT panel ========== */
+    .ab-section { margin: 14px 0; }
+    .ab-label {
+      font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--text-faint); font-weight: 700; margin-bottom: 10px;
+    }
+    .ab-tf-row, .ab-dur-row, .ab-mode-row {
+      display: grid; gap: 8px;
+    }
+    .ab-tf-row { grid-template-columns: repeat(3, 1fr); }
+    .ab-dur-row { grid-template-columns: repeat(4, 1fr); }
+    .ab-mode-row { grid-template-columns: 1fr 1fr; }
+
+    .ab-tf, .ab-dur, .ab-mode {
+      display: flex; flex-direction: column; gap: 4px;
+      padding: 12px; cursor: pointer;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px;
+      transition: all 0.15s;
+    }
+    .ab-tf:hover, .ab-dur:hover, .ab-mode:hover:not(.disabled) {
+      border-color: rgba(139,92,246,0.4);
+      background: rgba(255,255,255,0.05);
+    }
+    .ab-tf input, .ab-dur input, .ab-mode input { display: none; }
+    .ab-tf span, .ab-dur span, .ab-mode span { font-weight: 700; font-size: 13px; color: var(--text); }
+    .ab-tf em, .ab-mode em { font-size: 10.5px; color: var(--text-faint); font-style: normal; }
+    .ab-dur span { font-size: 12px; text-align: center; }
+    .ab-dur { align-items: center; padding: 10px; }
+    .ab-tf input:checked ~ span,
+    .ab-mode input:checked ~ span { color: #22d3ee; }
+    .ab-tf:has(input:checked),
+    .ab-mode:has(input:checked) {
+      border-color: #22d3ee;
+      background: linear-gradient(135deg, rgba(34,211,238,0.1), rgba(139,92,246,0.06));
+    }
+    .ab-dur:has(input:checked) {
+      border-color: #22d3ee;
+      background: rgba(34,211,238,0.12);
+    }
+    .ab-dur:has(input:checked) span { color: #22d3ee; }
+    .ab-mode.disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .ab-btn {
+      width: 100%; padding: 14px;
+      background: linear-gradient(135deg, #8b5cf6, #22d3ee);
+      color: #0b0515; font-weight: 800;
+      font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase;
+      border: none; border-radius: 12px; cursor: pointer;
+      font-family: inherit; margin-top: 8px;
+      transition: transform 0.15s, box-shadow 0.15s;
+    }
+    .ab-btn:hover { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(139,92,246,0.4); }
+    .ab-btn:active { transform: translateY(0); }
+    .ab-btn-stop {
+      background: linear-gradient(135deg, #ef4444, #f59e0b);
+      margin-top: 14px;
+    }
+
+    .ab-active-panel {
+      margin-top: 14px; padding: 18px;
+      background: linear-gradient(135deg, rgba(34,197,94,0.1), rgba(34,211,238,0.05));
+      border: 1px solid rgba(34,197,94,0.35);
+      border-radius: 12px;
+    }
+    .ab-active-head {
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 800; font-size: 12px; letter-spacing: 0.15em;
+      color: #22c55e; margin-bottom: 10px;
+    }
+    .ab-pulse {
+      width: 10px; height: 10px; border-radius: 50%; background: #22c55e;
+      animation: mode-pulse 1.5s ease-in-out infinite;
+    }
+    .ab-countdown {
+      font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums;
+      color: #fff; margin-bottom: 6px;
+    }
+    .ab-detail { font-size: 12px; color: var(--text-dim); margin-bottom: 8px; }
+
+    #autobot-status.active {
+      color: #22c55e; font-weight: 700;
+    }
+
+    @media (max-width: 1024px) {
+      .ab-dur-row { grid-template-columns: 1fr 1fr; }
+      .ab-mode-row { grid-template-columns: 1fr; }
+    }
+
     /* Macro flag beside symbol in trade rows */
     .macro-bull, .macro-bear {
       font-size: 9px; padding: 1px 4px; border-radius: 3px;
@@ -5367,6 +5515,101 @@ OLD_BLOCK_END */
   document.head.appendChild(style);
 
   run();
+})();
+
+// =============================================================
+// ACTIVATE BOT — gates whether paper trader opens new positions
+// =============================================================
+window.__autobot = {
+  active: false,
+  tfs: ['5m', '15m', '1h'],
+  mode: 'paper',
+  until: 0,  // unix sec; 0 = until stopped
+};
+
+(function initAutoBot() {
+  const KEY = 'nomad_autobot_v1';
+
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+      if (s.until && s.until > Math.floor(Date.now()/1000)) {
+        window.__autobot = { active: true, tfs: s.tfs || ['5m','15m','1h'], mode: s.mode || 'paper', until: s.until };
+      } else if (s.until === 0 && s.active) {
+        window.__autobot = { active: true, tfs: s.tfs || ['5m','15m','1h'], mode: s.mode || 'paper', until: 0 };
+      }
+    } catch (e) {}
+  }
+  function save() {
+    localStorage.setItem(KEY, JSON.stringify(window.__autobot));
+  }
+
+  function fmtCountdown(sec) {
+    if (sec <= 0) return 'Until stopped';
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    if (h > 0) return `${h}h ${m}m remaining`;
+    if (m > 0) return `${m}m ${s}s remaining`;
+    return `${s}s remaining`;
+  }
+
+  function render() {
+    const statusEl = document.getElementById('autobot-status');
+    const activatePanel = document.getElementById('ab-activate');
+    const activeBlock = document.getElementById('ab-active-panel');
+    const countdownEl = document.getElementById('ab-countdown');
+    const detailEl = document.getElementById('ab-detail');
+    if (!statusEl) return;
+
+    if (window.__autobot.active) {
+      // Check if duration expired
+      if (window.__autobot.until > 0 && Math.floor(Date.now()/1000) >= window.__autobot.until) {
+        window.__autobot.active = false;
+        save();
+      }
+    }
+
+    if (window.__autobot.active) {
+      statusEl.textContent = 'ACTIVE';
+      statusEl.className = 'panel-meta active';
+      activatePanel.style.display = 'none';
+      activeBlock.hidden = false;
+      const remaining = window.__autobot.until === 0 ? 0 : (window.__autobot.until - Math.floor(Date.now()/1000));
+      countdownEl.textContent = window.__autobot.until === 0 ? '∞' : fmtCountdown(remaining);
+      detailEl.textContent = `${window.__autobot.mode.toUpperCase()} · ${window.__autobot.tfs.join(' · ')}`;
+    } else {
+      statusEl.textContent = 'Idle';
+      statusEl.className = 'panel-meta';
+      activatePanel.style.display = 'block';
+      activeBlock.hidden = true;
+    }
+  }
+
+  function activate() {
+    const checked = Array.from(document.querySelectorAll('.ab-tf input:checked')).map(i => i.value);
+    if (!checked.length) { alert('Pick at least one timeframe'); return; }
+    const dur = parseInt(document.querySelector('.ab-dur input:checked').value, 10);
+    const mode = document.querySelector('.ab-mode input:checked').value;
+    window.__autobot = {
+      active: true,
+      tfs: checked,
+      mode,
+      until: dur === 0 ? 0 : Math.floor(Date.now()/1000) + dur * 60,
+    };
+    save(); render();
+  }
+
+  function stop() {
+    window.__autobot.active = false;
+    save(); render();
+  }
+
+  load();
+  document.getElementById('ab-activate')?.addEventListener('click', activate);
+  document.getElementById('ab-stop')?.addEventListener('click', stop);
+  render();
+  setInterval(render, 1000);
 })();
 
 // =============================================================

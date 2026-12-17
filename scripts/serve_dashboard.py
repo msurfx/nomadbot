@@ -489,8 +489,8 @@ def rpc_call(method: str, params: list, network: str = "mainnet") -> dict:
     return body["result"]
 
 
-def devnet_airdrop(pubkey: str, lamports: int = 1_000_000_000) -> dict:
-    """Request 1 SOL devnet airdrop. Capped at 2 SOL/day per wallet by Solana."""
+def devnet_airdrop(pubkey: str, lamports: int = 2_000_000_000) -> dict:
+    """Request devnet airdrop. Max 2 SOL per call, 2 SOL/day per wallet by Solana faucet."""
     return rpc_call("requestAirdrop", [pubkey, lamports], network="devnet")
 
 
