@@ -3887,6 +3887,9 @@ updatePositionsHeader();
 </style>
 
 <script>
+// Old initTradingHistory replaced by paperTrader below — kept as noop for safety
+(function initTradingHistoryStub() { return; })();
+/* OLD_BLOCK_START
 (function initTradingHistory() {
   const fmtTime = (unix) => {
     const d = new Date(unix * 1000);
@@ -4039,6 +4042,7 @@ updatePositionsHeader();
   run();
   setInterval(run, 120000);
 })();
+OLD_BLOCK_END */
 </script>
 
 <!-- =========================================================== -->
@@ -4435,72 +4439,48 @@ updatePositionsHeader();
     .ps-row .ps-stat:nth-child(4),
     .ps-row .ps-stat:nth-child(5) { display: none; } /* keep SOL/BTC rows compact on mobile */
 
-    /* === OPEN-FLOW: remove heavy card chrome on mobile === */
-    main {
-      padding-left: 14px !important;
-      padding-right: 14px !important;
+    /* === MOBILE OPEN-FLOW (simplified, safe) === */
+    /* Keep grid/landscape-row as single-column grid so panels flow  */
+    /* vertically. Do NOT use display:contents on cols - breaks grid */
+    main > section.grid {
+      grid-template-columns: 1fr !important;
+      gap: 12px !important;
     }
-    .grid, .landscape-row {
-      display: flex !important;
-      flex-direction: column !important;
-      gap: 0 !important;
-      margin: 0 !important;
+    .landscape-row {
+      margin-top: 12px !important;
     }
     .col {
-      display: contents; /* unwrap col wrappers so panels flow directly */
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 12px !important;
     }
     .panel {
-      background: transparent !important;
-      border: none !important;
-      border-radius: 0 !important;
-      padding: 20px 0 24px !important;
-      margin: 0 !important;
-      box-shadow: none !important;
-    }
-    .panel + .panel {
-      border-top: 1px solid rgba(255,255,255,0.06) !important;
+      padding: 16px !important;
+      border-radius: 14px !important;
     }
     .panel-header {
-      padding: 0 0 12px !important;
-      border-bottom: none !important;
+      padding-bottom: 12px !important;
+      border-bottom: 1px solid rgba(255,255,255,0.05) !important;
+      margin-bottom: 14px !important;
     }
     .panel-kicker { font-size: 10.5px !important; letter-spacing: 0.14em !important; }
-    .panel-title { font-size: 20px !important; }
-    .panel-desc { color: var(--text-dim) !important; font-size: 13px !important; line-height: 1.5 !important; }
-
-    /* Make nested content containers also lose their box feel */
-    .hist-stats, .hist-stats#hist-stats-deep {
-      grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
-    }
-    .hist-stat {
-      background: transparent;
-      border: none;
-      border-radius: 0;
-      padding: 10px 0;
-      border-top: 1px solid rgba(255,255,255,0.05);
-    }
-    .hist-equity {
-      background: transparent;
-      border: none;
-      padding: 0;
+    .panel-title { font-size: 19px !important; line-height: 1.25 !important; }
+    .panel-desc  { font-size: 13px !important; line-height: 1.5 !important; color: var(--text-dim) !important; }
+    .hist-stats, #hist-stats-deep {
+      grid-template-columns: repeat(3, 1fr) !important;
+      gap: 6px !important;
     }
     .news-strip {
-      grid-auto-columns: 78vw;
-      gap: 10px;
-    }
-    .news-strip .news-item {
-      background: rgba(255,255,255,0.04);
-      border: 1px solid rgba(255,255,255,0.08);
+      grid-auto-columns: 78vw !important;
+      gap: 10px !important;
     }
   }
 </style>
 
 <script>
-// =============================================================
-// Enhanced Performance panel — balance strip, deeper stats,
-// per-symbol breakdown. Computes everything from backtest data.
-// =============================================================
+// enhancePerformance stubbed — superseded by paperTrader below
+(function enhancePerformanceStub() { return; })();
+/* OLD_BLOCK_START
 (function enhancePerformance() {
   const api = {
     update(merged, perSymbol) {
@@ -4602,37 +4582,393 @@ updatePositionsHeader();
   };
   window.__perfUpdate = api.update;
 })();
+OLD_BLOCK_END */
 
-// Hook the existing trading history run() so it also calls perf update
-(function wirePerfHook() {
-  // Re-run the trading history fetch and pipe to perf
-  async function load() {
+// =============================================================
+// CONTINUOUS DRY-RUN PAPER TRADER
+// - $10 virtual wallet, always running, persisted in localStorage
+// - Seeds with 14d backtest so Performance never looks empty
+// - Every 60s: fetches /api/opportunities + /api/prices, opens
+//   paper positions on firing signals, closes on TP/SL hit
+// - Writes live trades to the same Performance panel
+// =============================================================
+(function paperTrader() {
+  const KEY = 'nomad_paper_v2';
+  const STARTING = 10.0;          // matches the real burner wallet size
+  const RISK_PCT = 5.0;           // 5% per trade
+  const LONG_T  = 0.15;
+  const SHORT_T = 0.85;
+  const TICK_MS = 60000;          // poll every 60s
+
+  function nowSec() { return Math.floor(Date.now() / 1000); }
+
+  function load() {
     try {
-      const [sol, btc] = await Promise.all([
-        fetch('/api/backtest?symbol=SOL&days=14&tf=1h').then(r => r.json()).catch(() => ({ trades: [], symbol: 'SOL' })),
-        fetch('/api/backtest?symbol=BTC&days=14&tf=1h').then(r => r.json()).catch(() => ({ trades: [], symbol: 'BTC' })),
-      ]);
-      const trades = [];
-      for (const r of [sol, btc]) {
-        for (const t of (r.trades || [])) trades.push({ ...t, symbol: r.symbol });
-      }
-      trades.sort((a, b) => a.entry_time - b.entry_time);
-      let eq = 10000;
-      const curve = [{ time: trades[0]?.entry_time || Date.now() / 1000, equity: eq }];
-      for (const t of trades) { eq += t.pnl_usd; curve.push({ time: t.exit_time, equity: Math.round(eq * 100) / 100 }); }
-      if (window.__perfUpdate) {
-        window.__perfUpdate(
-          { trades, equityCurve: curve, equityStart: 10000, equityEnd: eq },
-          null
-        );
-      }
-    } catch (e) { console.warn('[perf]', e); }
+      const raw = localStorage.getItem(KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (e) {}
+    return null;
   }
-  load();
-  setInterval(load, 120000);
-  // Also refresh when wallet connects/disconnects
-  const obs = new MutationObserver(() => load());
-  obs.observe(document.body, { attributes: true, attributeFilter: ['data-wallet'] });
+  function save(s) {
+    try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {}
+  }
+
+  async function seedFromBacktest() {
+    // Load real 14d backtest and scale trades to $10 wallet
+    const [sol, btc] = await Promise.all([
+      fetch('/api/backtest?symbol=SOL&days=14&tf=1h').then(r => r.json()).catch(() => ({ trades: [] })),
+      fetch('/api/backtest?symbol=BTC&days=14&tf=1h').then(r => r.json()).catch(() => ({ trades: [] })),
+    ]);
+    const raw = [];
+    for (const r of [sol, btc]) {
+      for (const t of (r.trades || [])) {
+        // Scale from $10,000 notional to $10 paper wallet (1/1000)
+        raw.push({
+          ...t,
+          symbol: r.symbol,
+          size_usd: +(t.size_usd / 1000).toFixed(4),
+          pnl_usd: +(t.pnl_usd / 1000).toFixed(4),
+          origin: 'seed',
+        });
+      }
+    }
+    raw.sort((a, b) => a.entry_time - b.entry_time);
+
+    // Build state
+    let equity = STARTING;
+    const trades = [];
+    const curve = [{ time: raw[0]?.entry_time || nowSec() - 14*86400, equity }];
+    for (const t of raw) {
+      equity += t.pnl_usd;
+      trades.push(t);
+      curve.push({ time: t.exit_time, equity: +equity.toFixed(4) });
+    }
+    return {
+      version: 2,
+      startedAt: nowSec() - 14*86400,
+      starting: STARTING,
+      equity: +equity.toFixed(4),
+      trades,
+      equityCurve: curve,
+      open: null,
+      lastTick: nowSec(),
+    };
+  }
+
+  async function fetchJson(path) {
+    const r = await fetch(path, { cache: 'no-store' });
+    if (!r.ok) throw new Error(path + ' ' + r.status);
+    return r.json();
+  }
+
+  async function tick(state) {
+    try {
+      // Pull the live opportunity scan (handles the %B threshold for us)
+      const opp = await fetchJson('/api/opportunities?symbols=SOL,BTC&timeframes=1h');
+      const firing = opp.opportunities || opp.firing || [];
+      const watching = opp.watching || [];
+      const prices = await fetchJson('/api/prices');
+
+      // --- If an open paper position, check for TP/SL/reverse ---
+      if (state.open) {
+        const o = state.open;
+        const pInfo = prices[o.symbol + '/USD'];
+        const price = pInfo?.price;
+        if (price) {
+          let exit = null, outcome = null;
+          if (o.side === 'long') {
+            if (price >= o.tp)      { exit = o.tp; outcome = 'TP'; }
+            else if (price <= o.sl) { exit = o.sl; outcome = 'SL'; }
+          } else {
+            if (price <= o.tp)      { exit = o.tp; outcome = 'TP'; }
+            else if (price >= o.sl) { exit = o.sl; outcome = 'SL'; }
+          }
+          // Reverse signal check
+          if (!exit) {
+            const sameSym = firing.find(f => f.symbol === o.symbol && f.side !== o.side);
+            if (sameSym) { exit = price; outcome = 'Reverse'; }
+          }
+          if (exit !== null) {
+            const direction = o.side === 'long' ? 1 : -1;
+            const pnlPct = direction * (exit - o.entry) / o.entry;
+            const pnlUsd = +(o.size_usd * pnlPct).toFixed(4);
+            state.equity = +(state.equity + pnlUsd).toFixed(4);
+            state.trades.push({
+              symbol: o.symbol,
+              side: o.side,
+              entry: o.entry,
+              exit: +exit.toFixed(4),
+              entry_time: o.entry_time,
+              exit_time: nowSec(),
+              pnl_pct: +(pnlPct * 100).toFixed(3),
+              pnl_usd: pnlUsd,
+              outcome,
+              win: pnlUsd > 0,
+              size_usd: o.size_usd,
+              tp: o.tp,
+              sl: o.sl,
+              origin: 'live',
+            });
+            state.equityCurve.push({ time: nowSec(), equity: state.equity });
+            state.open = null;
+          }
+        }
+      }
+
+      // --- If flat, look for a new entry ---
+      if (!state.open) {
+        for (const f of firing) {
+          if (!['SOL', 'BTC'].includes(f.symbol)) continue;
+          if (!['1h'].includes(f.timeframe)) continue;
+          const sym = f.symbol;
+          const pInfo = prices[sym + '/USD'];
+          if (!pInfo) continue;
+          const entry = pInfo.price;
+          const side = f.side;
+          const mid = f.bb_mid, lower = f.bb_lower, upper = f.bb_upper;
+          if (!mid || !lower || !upper) continue;
+          let tp, sl;
+          if (side === 'long') {
+            tp = mid;
+            sl = Math.min(lower - (mid - lower) * 0.25, entry * 0.997);
+            if (tp <= entry) continue;
+          } else {
+            tp = mid;
+            sl = Math.max(upper + (upper - mid) * 0.25, entry * 1.003);
+            if (tp >= entry) continue;
+          }
+          const size_usd = +(state.equity * RISK_PCT / 100).toFixed(4);
+          state.open = {
+            symbol: sym, side, entry,
+            tp: +tp.toFixed(4), sl: +sl.toFixed(4),
+            entry_time: nowSec(),
+            size_usd,
+          };
+          break;
+        }
+      }
+
+      state.lastTick = nowSec();
+      save(state);
+      render(state);
+    } catch (e) {
+      console.warn('[paper]', e);
+    }
+  }
+
+  function render(state) {
+    const el = (id) => document.getElementById(id);
+    if (!el('pb-equity')) return;
+
+    // --- Balance strip (prefers live wallet when connected) ---
+    const walletPub = document.body.getAttribute('data-wallet');
+    const totalPnl = state.equity - state.starting;
+    const totalPct = totalPnl / state.starting * 100;
+    if (walletPub) {
+      fetch('/api/wallet/' + walletPub).then(r => r.json()).then(w => {
+        el('pb-equity').textContent = '$' + (w.total_usd || 0).toFixed(2);
+        el('pb-change').textContent = 'Burner · ' + walletPub.slice(0, 4) + '…' + walletPub.slice(-4) + ' · Paper: $' + state.equity.toFixed(2) + ' (' + (totalPct >= 0 ? '+' : '') + totalPct.toFixed(2) + '%)';
+        el('pb-change').className = 'pb-sub pb-sub-live';
+        el('pb-sol').textContent  = (w.sol_balance || 0).toFixed(3) + ' SOL';
+        el('pb-usdc').textContent = '$' + (w.usdc_balance || 0).toFixed(2);
+        el('pb-start').textContent = 'LIVE BURNER';
+      }).catch(() => {});
+    } else {
+      el('pb-equity').textContent = '$' + state.equity.toFixed(2);
+      el('pb-change').textContent = (totalPnl >= 0 ? '+$' : '-$') + Math.abs(totalPnl).toFixed(2)
+                                  + '  (' + (totalPct >= 0 ? '+' : '') + totalPct.toFixed(2) + '%) · dry-run';
+      el('pb-change').className = totalPnl >= 0 ? 'pb-sub pb-sub-up' : 'pb-sub pb-sub-down';
+      el('pb-sol').textContent  = '— paper';
+      el('pb-usdc').textContent = '— paper';
+      el('pb-start').textContent = '$' + state.starting.toFixed(2);
+    }
+    el('pb-alloc').textContent = RISK_PCT + '% ($' + (state.equity * RISK_PCT / 100).toFixed(2) + ')';
+
+    // --- Headline P&L ---
+    const pnlEl = el('hist-pnl-total');
+    if (pnlEl) {
+      pnlEl.textContent = (totalPnl >= 0 ? '+$' : '-$') + Math.abs(totalPnl).toFixed(2)
+                        + ' · ' + (totalPct >= 0 ? '+' : '') + totalPct.toFixed(2) + '%';
+      pnlEl.style.color = totalPnl >= 0 ? '#22c55e' : '#ef4444';
+      pnlEl.style.fontSize = '20px'; pnlEl.style.fontWeight = '600';
+    }
+
+    const trades = state.trades;
+    if (!trades.length) {
+      el('hist-empty').textContent = 'Paper trader warming up. First signal coming…';
+      return;
+    }
+    el('hist-empty').style.display = 'none';
+
+    // --- Top-line stats ---
+    const wins = trades.filter(t => t.win);
+    const losses = trades.filter(t => !t.win);
+    const winRate = wins.length / trades.length * 100;
+    const avgPct = trades.reduce((a, t) => a + t.pnl_pct, 0) / trades.length;
+    const best = Math.max(...trades.map(t => t.pnl_pct));
+    const worst = Math.min(...trades.map(t => t.pnl_pct));
+    let streak = 0, streakKind = null;
+    for (let i = trades.length - 1; i >= 0; i--) {
+      const k = trades[i].win ? 'W' : 'L';
+      if (streakKind === null) { streakKind = k; streak = 1; }
+      else if (k === streakKind) streak++; else break;
+    }
+    el('hs-trades').textContent  = trades.length;
+    el('hs-winrate').textContent = winRate.toFixed(0) + '%';
+    el('hs-avg').textContent     = (avgPct >= 0 ? '+' : '') + avgPct.toFixed(2) + '%';
+    el('hs-best').textContent    = (best  >= 0 ? '+' : '') + best.toFixed(2)  + '%';
+    el('hs-worst').textContent   = worst.toFixed(2) + '%';
+    el('hs-streak').textContent  = streak + ' ' + streakKind;
+
+    // --- Deep stats ---
+    const avgWin  = wins.length  ? wins.reduce((a, t) => a + t.pnl_pct, 0)  / wins.length  : 0;
+    const avgLoss = losses.length ? losses.reduce((a, t) => a + t.pnl_pct, 0) / losses.length : 0;
+    const grossWin  = wins.reduce((a, t) => a + t.pnl_usd, 0);
+    const grossLoss = Math.abs(losses.reduce((a, t) => a + t.pnl_usd, 0));
+    const pf = grossLoss > 0 ? grossWin / grossLoss : (grossWin > 0 ? Infinity : 0);
+    let peak = state.equityCurve[0].equity, maxDD = 0;
+    for (const p of state.equityCurve) {
+      if (p.equity > peak) peak = p.equity;
+      const dd = (p.equity - peak) / peak * 100;
+      if (dd < maxDD) maxDD = dd;
+    }
+    let curW=0, curL=0, longW=0, longL=0;
+    for (const t of trades) {
+      if (t.win) { curW++; curL=0; if (curW>longW) longW=curW; }
+      else      { curL++; curW=0; if (curL>longL) longL=curL; }
+    }
+    el('hs-avgwin').textContent  = (avgWin  >= 0 ? '+' : '') + avgWin.toFixed(2)  + '%';
+    el('hs-avgloss').textContent = avgLoss.toFixed(2) + '%';
+    el('hs-pf').textContent      = isFinite(pf) ? pf.toFixed(2) + '×' : '∞';
+    el('hs-pf').className        = pf >= 1 ? 'hs-v hs-up' : 'hs-v hs-down';
+    el('hs-dd').textContent      = maxDD.toFixed(2) + '%';
+    el('hs-lw').textContent      = longW;
+    el('hs-ll').textContent      = longL;
+
+    // --- Per-symbol breakdown ---
+    const bySym = {};
+    for (const t of trades) {
+      const s = t.symbol;
+      if (!bySym[s]) bySym[s] = { trades: 0, wins: 0, pnlUsd: 0, pnlPct: 0 };
+      bySym[s].trades++;
+      if (t.win) bySym[s].wins++;
+      bySym[s].pnlUsd += t.pnl_usd;
+      bySym[s].pnlPct += t.pnl_pct;
+    }
+    const symTable = document.getElementById('perf-sym-table');
+    symTable.innerHTML = Object.entries(bySym).map(([sym, s]) => {
+      const wr = s.wins / s.trades * 100;
+      const pnlCls = s.pnlUsd >= 0 ? 'ps-up' : 'ps-down';
+      const pnlSign = s.pnlUsd >= 0 ? '+$' : '-$';
+      return `<div class="ps-row">
+        <div class="ps-sym">${sym}</div>
+        <div class="ps-stat"><span class="ps-k">Trades</span><span class="ps-v">${s.trades}</span></div>
+        <div class="ps-stat"><span class="ps-k">Win rate</span><span class="ps-v">${wr.toFixed(0)}%</span></div>
+        <div class="ps-stat"><span class="ps-k">Avg</span><span class="ps-v">${(s.pnlPct/s.trades).toFixed(2)}%</span></div>
+        <div class="ps-stat ${pnlCls}"><span class="ps-k">P&L</span><span class="ps-v">${pnlSign}${Math.abs(s.pnlUsd).toFixed(4)}</span></div>
+      </div>`;
+    }).join('');
+
+    // --- Equity curve ---
+    const svg = document.getElementById('hist-equity-svg');
+    if (svg && state.equityCurve.length > 1) {
+      const W = 800, H = 110, pad = 6;
+      const eqs = state.equityCurve.map(p => p.equity);
+      const minE = Math.min(...eqs), maxE = Math.max(...eqs);
+      const range = Math.max(maxE - minE, 0.0001);
+      const xs = state.equityCurve.map((_, i) => pad + (W - 2*pad) * (i / (state.equityCurve.length - 1)));
+      const ys = state.equityCurve.map(p => H - pad - ((p.equity - minE) / range) * (H - 2*pad));
+      const path = xs.map((x, i) => (i===0?'M':'L') + x.toFixed(1) + ',' + ys[i].toFixed(1)).join(' ');
+      const fill = path + ` L${xs[xs.length-1].toFixed(1)},${H-pad} L${xs[0].toFixed(1)},${H-pad} Z`;
+      const color = state.equity >= state.starting ? '#22c55e' : '#ef4444';
+      svg.innerHTML = `<defs><linearGradient id="eqfill" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stop-color="${color}" stop-opacity="0.3"/>
+          <stop offset="1" stop-color="${color}" stop-opacity="0"/>
+        </linearGradient></defs>
+        <path d="${fill}" fill="url(#eqfill)"/>
+        <path d="${path}" stroke="${color}" stroke-width="1.5" fill="none"/>`;
+      document.getElementById('hist-equity-start').textContent = '$' + state.equityCurve[0].equity.toFixed(2);
+      document.getElementById('hist-equity-end').textContent   = '$' + state.equity.toFixed(2);
+      document.getElementById('eq-range').textContent          = '$' + minE.toFixed(2) + ' – $' + maxE.toFixed(2);
+    }
+
+    // --- Trades table (newest first, origin-tagged) ---
+    const tbody = document.getElementById('hist-tbody');
+    const fmtTime = (unix) => {
+      const d = new Date(unix * 1000);
+      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+        + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    };
+    const rows = trades.slice(-30).reverse().map(t => {
+      const tag = t.origin === 'live'
+        ? '<span class="origin-live">LIVE</span>'
+        : '<span class="origin-seed">BACKTEST</span>';
+      return `<tr class="hist-row">
+        <td>${fmtTime(t.exit_time)} ${tag}</td>
+        <td>${t.symbol}</td>
+        <td><span class="tag ${t.side}">${t.side}</span></td>
+        <td>$${t.entry.toFixed(2)}</td>
+        <td>$${t.exit.toFixed(2)}</td>
+        <td style="text-align:right;" class="${t.pnl_pct >= 0 ? 'pos' : 'neg'}">${(t.pnl_pct >= 0 ? '+' : '') + t.pnl_pct.toFixed(2)}%</td>
+        <td><span class="tag ${t.outcome.toLowerCase()}">${t.outcome}</span></td>
+      </tr>`;
+    }).join('');
+    tbody.innerHTML = rows;
+
+    // --- Open position indicator in the panel-meta area ---
+    if (state.open) {
+      const o = state.open;
+      const metaEl = document.querySelector('[data-panel-id="history"] .panel-meta');
+      if (metaEl && !metaEl.querySelector('.open-pos-indicator')) {
+        const indicator = document.createElement('div');
+        indicator.className = 'open-pos-indicator';
+        metaEl.appendChild(indicator);
+      }
+      const ind = metaEl?.querySelector('.open-pos-indicator');
+      if (ind) {
+        ind.textContent = '🟢 Open: ' + o.symbol + ' ' + o.side + ' @ $' + o.entry.toFixed(2);
+      }
+    } else {
+      document.querySelector('[data-panel-id="history"] .open-pos-indicator')?.remove();
+    }
+  }
+
+  async function run() {
+    let state = load();
+    if (!state || state.version !== 2) {
+      state = await seedFromBacktest();
+      save(state);
+    }
+    render(state);
+    // Initial tick, then every TICK_MS
+    tick(state);
+    setInterval(() => tick(state), TICK_MS);
+
+    // Refresh render when wallet connects
+    new MutationObserver(() => render(state))
+      .observe(document.body, { attributes: true, attributeFilter: ['data-wallet'] });
+
+    // Expose for debugging: localStorage.removeItem('nomad_paper_v2') to reset
+    window.__paperState = () => state;
+    window.__paperReset = () => { localStorage.removeItem(KEY); location.reload(); };
+  }
+
+  // Styles for live/backtest tags and open-pos indicator
+  const style = document.createElement('style');
+  style.textContent = `
+    .origin-live { background: rgba(34,197,94,0.14); color: #22c55e;
+                   font-size: 9px; padding: 1px 5px; border-radius: 3px;
+                   font-weight: 700; letter-spacing: 0.05em; margin-left: 6px; }
+    .origin-seed { background: rgba(148,163,184,0.1); color: #94a3b8;
+                   font-size: 9px; padding: 1px 5px; border-radius: 3px;
+                   font-weight: 700; letter-spacing: 0.05em; margin-left: 6px; }
+    .open-pos-indicator { font-size: 11px; color: #22c55e;
+                          margin-top: 6px; font-weight: 600;
+                          animation: mode-pulse 2s ease-in-out infinite; }
+  `;
+  document.head.appendChild(style);
+
+  run();
 })();
 
 // Section switcher wiring (desktop pills + body[data-view] + mobile tabs sync)
