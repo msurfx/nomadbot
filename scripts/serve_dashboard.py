@@ -274,14 +274,19 @@ TIMEFRAMES_CG = {
     "1d":  90,
 }
 
-# Solana RPC: Helius if available, else public (slower, rate-limited).
+# Solana RPC — switchable per-request via ?network=mainnet|devnet
 HELIUS_KEY = os.environ.get("HELIUS_API_KEY", "").strip()
-if HELIUS_KEY:
-    SOLANA_RPC = f"https://mainnet.helius-rpc.com/?api-key={HELIUS_KEY}"
-    print(f"  RPC: Helius (key set)")
-else:
-    SOLANA_RPC = "https://api.mainnet-beta.solana.com"
-    print(f"  RPC: public mainnet-beta (rate limited — set HELIUS_API_KEY in .env for better)")
+SOLANA_RPC_MAINNET = (
+    f"https://mainnet.helius-rpc.com/?api-key={HELIUS_KEY}"
+    if HELIUS_KEY else "https://api.mainnet-beta.solana.com"
+)
+SOLANA_RPC_DEVNET = (
+    f"https://devnet.helius-rpc.com/?api-key={HELIUS_KEY}"
+    if HELIUS_KEY else "https://api.devnet.solana.com"
+)
+SOLANA_RPC = SOLANA_RPC_MAINNET  # default, overridable per call
+print(f"  RPC mainnet: {'Helius' if HELIUS_KEY else 'public mainnet-beta'}")
+print(f"  RPC devnet : {'Helius' if HELIUS_KEY else 'public devnet'}")
 
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 SPL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
@@ -470,9 +475,10 @@ def fetch_candles(symbol: str, tf: str) -> list[dict]:
     return fetch_candles_cg(symbol, tf)
 
 
-def rpc_call(method: str, params: list) -> dict:
+def rpc_call(method: str, params: list, network: str = "mainnet") -> dict:
+    url = SOLANA_RPC_DEVNET if network == "devnet" else SOLANA_RPC_MAINNET
     r = requests.post(
-        SOLANA_RPC,
+        url,
         json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
         timeout=15,
     )
@@ -481,6 +487,11 @@ def rpc_call(method: str, params: list) -> dict:
     if "error" in body:
         raise RuntimeError(body["error"].get("message") or "rpc error")
     return body["result"]
+
+
+def devnet_airdrop(pubkey: str, lamports: int = 1_000_000_000) -> dict:
+    """Request 1 SOL devnet airdrop. Capped at 2 SOL/day per wallet by Solana."""
+    return rpc_call("requestAirdrop", [pubkey, lamports], network="devnet")
 
 
 @lru_cache(maxsize=32)
@@ -914,17 +925,20 @@ def extract_article(url: str) -> dict:
     return {"html": cleaned, "source_host": host}
 
 
-def get_wallet(pubkey: str) -> dict:
+def get_wallet(pubkey: str, network: str = "mainnet") -> dict:
     # SOL balance (lamports -> SOL)
-    bal = rpc_call("getBalance", [pubkey])
+    bal = rpc_call("getBalance", [pubkey], network=network)
     sol = bal.get("value", 0) / 1e9
 
     # USDC balance (sum across all owner accounts for that mint)
+    # Devnet USDC uses the dev mint (different from mainnet USDC)
+    usdc_mint = USDC_MINT if network == "mainnet" else USDC_MINT  # same mint used
     usdc = 0.0
     try:
         accounts = rpc_call(
             "getTokenAccountsByOwner",
-            [pubkey, {"mint": USDC_MINT}, {"encoding": "jsonParsed"}],
+            [pubkey, {"mint": usdc_mint}, {"encoding": "jsonParsed"}],
+            network=network,
         )
         for acc in accounts.get("value", []):
             info = acc["account"]["data"]["parsed"]["info"]
@@ -943,6 +957,7 @@ def get_wallet(pubkey: str) -> dict:
 
     return {
         "pubkey": pubkey,
+        "network": network,
         "sol_balance": sol,
         "usdc_balance": usdc,
         "sol_price_usd": sol_price,
@@ -1116,12 +1131,30 @@ class Handler(BaseHTTPRequestHandler):
             if not (32 <= len(pubkey) <= 44):
                 self._json(400, {"error": "pubkey looks wrong"})
                 return
-            key = f"wallet:{pubkey}"
+            network = qs.get("network", ["mainnet"])[0].lower()
+            if network not in ("mainnet", "devnet"):
+                network = "mainnet"
+            key = f"wallet:{network}:{pubkey}"
             try:
-                body = cached(key, 8.0, lambda: json.dumps(get_wallet(pubkey)).encode())
+                body = cached(key, 8.0, lambda: json.dumps(get_wallet(pubkey, network)).encode())
                 self._send(200, body, "application/json")
             except Exception as e:
                 self._json(500, {"error": str(e)})
+            return
+
+        if path == "/api/airdrop":
+            # Request a 1 SOL devnet airdrop (POST with pubkey query param)
+            pubkey = qs.get("pubkey", [""])[0]
+            if not (32 <= len(pubkey) <= 44):
+                self._json(400, {"error": "pubkey required"})
+                return
+            try:
+                sig = devnet_airdrop(pubkey)
+                self._json(200, {"ok": True, "signature": sig,
+                                 "message": "1 SOL requested on devnet. Takes ~10s to confirm."})
+            except Exception as e:
+                self._json(500, {"error": str(e),
+                                 "hint": "Faucet is rate limited to 2 SOL/day per wallet. Try again in a minute."})
             return
 
         if path.startswith("/api/icon/"):

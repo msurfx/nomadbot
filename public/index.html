@@ -1339,7 +1339,12 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
       <div class="brand-tag">Trade while you travel · Solana native · <a href="/about" style="color: inherit; text-decoration: none; border-bottom: 1px solid currentColor;">About</a></div>
     </div>
     <div class="header-actions">
-      <span class="status-pill"><span class="status-pill-dot" aria-hidden="true"></span><span id="live-tag">Live · Drift + Jupiter</span></span>
+      <span class="status-pill"><span class="status-pill-dot" aria-hidden="true"></span><span id="live-tag">Live · Jupiter</span></span>
+      <div class="network-toggle" role="radiogroup" aria-label="Network">
+        <button type="button" class="nw-btn active" data-nw="devnet" title="Solana devnet — free airdropped SOL for testing">DEVNET</button>
+        <button type="button" class="nw-btn" data-nw="mainnet" title="Solana mainnet — real money">MAINNET</button>
+      </div>
+      <button class="btn-airdrop" type="button" id="btn-airdrop" title="Request 1 SOL on devnet (max 2 SOL/day)">+1 SOL</button>
       <div class="mode-switch" role="tablist" aria-label="Trading mode">
         <button class="on" type="button" data-mode="cruise">Cruise</button>
         <button type="button" data-mode="pro">Pro</button>
@@ -1381,23 +1386,23 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
   <section class="stats" aria-label="Headline stats">
     <div class="stat">
       <div class="stat-label">Wallet balance</div>
-      <div class="stat-value">£1,247.82</div>
-      <div class="stat-delta pos">+£24.60 today</div>
+      <div class="stat-value" id="stat-wallet">—</div>
+      <div class="stat-delta" id="stat-wallet-sub">Connect Phantom for live balance</div>
     </div>
     <div class="stat">
-      <div class="stat-label">30-day return</div>
-      <div class="stat-value pos">+8.4%</div>
-      <div class="stat-delta">annualised 118%</div>
+      <div class="stat-label">Paper equity · 14d</div>
+      <div class="stat-value" id="stat-paper-equity">$10.00</div>
+      <div class="stat-delta" id="stat-paper-delta">Dry run · live ticks</div>
     </div>
     <div class="stat">
       <div class="stat-label">Open positions</div>
-      <div class="stat-value">3</div>
-      <div class="stat-delta">of 5 max</div>
+      <div class="stat-value" id="stat-open-count">0</div>
+      <div class="stat-delta" id="stat-open-sub">of 2 max (SOL · BTC)</div>
     </div>
     <div class="stat">
-      <div class="stat-label">Win rate 30d</div>
-      <div class="stat-value">61%</div>
-      <div class="stat-delta">42 trades</div>
+      <div class="stat-label">Win rate · live paper</div>
+      <div class="stat-value" id="stat-winrate">—</div>
+      <div class="stat-delta" id="stat-winrate-sub">—</div>
     </div>
   </section>
 
@@ -1573,7 +1578,7 @@ body.pro-on .strat-row.pro .s-pro-active { display: inline-block; }
           <span class="lg-item"><span class="lg-dot" style="background:var(--purple)"></span>Entry 0.42×</span>
           <span class="lg-item"><span class="lg-line" style="border-color:var(--teal)"></span>Pending exit</span>
           <span class="lg-item"><span class="lg-line" style="border-color:var(--danger)"></span>Stop</span>
-          <span class="lg-item"><span class="lg-line" style="border-color:rgba(153,69,255,0.5)"></span>BB bands</span>
+          <span class="lg-item"><span class="lg-line" style="border-color:rgba(153,69,255,0.8); border-top-style: solid;"></span>BB bands</span>
         </div>
 
         <div class="chart-wrap">
@@ -2116,7 +2121,7 @@ async function loadChart(tf) {
     }
     const bbCommon = { lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false };
     chart.addLineSeries({
-      color: '#C89AFF', lineWidth: 2, lineStyle: 2,
+      color: '#C89AFF', lineWidth: 2, lineStyle: 0,
       title: 'BB upper', ...bbCommon,
     }).setData(bbU);
     chart.addLineSeries({
@@ -2124,7 +2129,7 @@ async function loadChart(tf) {
       title: 'BB mid', ...bbCommon,
     }).setData(bbM);
     chart.addLineSeries({
-      color: '#C89AFF', lineWidth: 2, lineStyle: 2,
+      color: '#C89AFF', lineWidth: 2, lineStyle: 0,
       title: 'BB lower', ...bbCommon,
     }).setData(bbL);
 
@@ -5062,8 +5067,39 @@ OLD_BLOCK_END */
     }).join('');
     tbody.innerHTML = rows;
 
-    // --- Open positions indicator ---
+    // --- Headline stats row at top of dashboard ---
     const openSyms = Object.keys(state.openPositions || {});
+    const walletPub2 = document.body.getAttribute('data-wallet');
+    const sel = (id) => document.getElementById(id);
+    if (sel('stat-paper-equity')) {
+      sel('stat-paper-equity').textContent = '$' + state.equity.toFixed(2);
+      const delta = state.equity - state.starting;
+      const deltaPct = delta / state.starting * 100;
+      sel('stat-paper-delta').textContent = (delta >= 0 ? '+$' : '-$') + Math.abs(delta).toFixed(2) + ' · ' + (deltaPct >= 0 ? '+' : '') + deltaPct.toFixed(2) + '%';
+      sel('stat-paper-delta').className = delta >= 0 ? 'stat-delta pos' : 'stat-delta neg';
+    }
+    if (sel('stat-open-count')) {
+      sel('stat-open-count').textContent = openSyms.length;
+      sel('stat-open-sub').textContent = openSyms.length
+        ? openSyms.map(s => s + ' ' + state.openPositions[s].side).join(' · ')
+        : 'None right now';
+    }
+    if (sel('stat-winrate') && state.trades.length) {
+      const wr = state.trades.filter(t => t.win).length / state.trades.length * 100;
+      sel('stat-winrate').textContent = wr.toFixed(0) + '%';
+      sel('stat-winrate').className = wr >= 50 ? 'stat-value pos' : 'stat-value neg';
+      sel('stat-winrate-sub').textContent = state.trades.length + ' trades ($10 paper)';
+    }
+    if (walletPub2 && sel('stat-wallet')) {
+      const nw = document.body.getAttribute('data-network') || 'devnet';
+      fetch('/api/wallet/' + walletPub2 + '?network=' + nw).then(r => r.json()).then(w => {
+        sel('stat-wallet').textContent = '$' + (w.total_usd || 0).toFixed(2);
+        sel('stat-wallet-sub').textContent = (w.sol_balance || 0).toFixed(3) + ' SOL · ' + (w.usdc_balance || 0).toFixed(2) + ' USDC · ' + nw;
+        sel('stat-wallet-sub').className = 'stat-delta';
+      }).catch(() => {});
+    }
+
+    // --- Open positions indicator on Performance panel ---
     const metaEl = document.querySelector('[data-panel-id="history"] .panel-meta');
     if (metaEl) {
       let ind = metaEl.querySelector('.open-pos-indicator');
@@ -5175,6 +5211,36 @@ OLD_BLOCK_END */
     /* Per-trade P&L cell shows % above $ amount */
     .hist-row .pnl-pct { font-weight: 600; }
     .hist-row .pnl-usd { font-size: 10px; opacity: 0.75; font-weight: 500; margin-top: 1px; }
+
+    /* Network toggle (Devnet / Mainnet) */
+    .network-toggle {
+      display: inline-flex;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 8px;
+      overflow: hidden;
+      margin-left: 6px;
+    }
+    .nw-btn {
+      padding: 6px 10px; font-size: 10px; font-weight: 700;
+      letter-spacing: 0.1em; color: var(--text-faint);
+      background: transparent; border: none; cursor: pointer;
+      font-family: inherit; transition: background 0.15s, color 0.15s;
+    }
+    .nw-btn:hover { color: var(--text); }
+    .nw-btn.active[data-nw="devnet"]  { background: rgba(245,158,11,0.2); color: #f59e0b; }
+    .nw-btn.active[data-nw="mainnet"] { background: rgba(34,197,94,0.2);  color: #22c55e; }
+
+    .btn-airdrop {
+      padding: 6px 12px; font-size: 11px; font-weight: 600;
+      background: rgba(245,158,11,0.15); color: #f59e0b;
+      border: 1px solid rgba(245,158,11,0.3);
+      border-radius: 8px; cursor: pointer;
+      font-family: inherit;
+    }
+    .btn-airdrop:hover { background: rgba(245,158,11,0.25); }
+    .btn-airdrop[disabled] { opacity: 0.5; cursor: not-allowed; }
+    body[data-network="mainnet"] .btn-airdrop { display: none; }
 
     /* Macro flag beside symbol in trade rows */
     .macro-bull, .macro-bear {
@@ -5301,6 +5367,85 @@ OLD_BLOCK_END */
   document.head.appendChild(style);
 
   run();
+})();
+
+// =============================================================
+// Network toggle (Devnet / Mainnet) + Airdrop button
+// =============================================================
+(function initNetwork() {
+  const KEY = 'nomad_network';
+  const saved = localStorage.getItem(KEY) || 'devnet';
+  function setNetwork(nw) {
+    document.body.setAttribute('data-network', nw);
+    document.querySelectorAll('.nw-btn').forEach(b => b.classList.toggle('active', b.dataset.nw === nw));
+    localStorage.setItem(KEY, nw);
+    // Expose for other code to read
+    window.__network = nw;
+    // If a wallet is connected, trigger balance re-fetch
+    const pub = document.body.getAttribute('data-wallet');
+    if (pub) window.__refreshWallet?.();
+  }
+  setNetwork(saved);
+  document.querySelectorAll('.nw-btn').forEach(b => {
+    b.addEventListener('click', () => {
+      if (b.dataset.nw === 'mainnet') {
+        if (!confirm('Switch to MAINNET? Real transactions use real SOL. Only continue if you understand the risk.')) return;
+      }
+      setNetwork(b.dataset.nw);
+    });
+  });
+
+  // Airdrop (devnet only)
+  const btn = document.getElementById('btn-airdrop');
+  if (btn) {
+    btn.addEventListener('click', async () => {
+      const pub = document.body.getAttribute('data-wallet');
+      if (!pub) { alert('Connect your wallet first (Phantom on devnet mode).'); return; }
+      btn.disabled = true;
+      btn.textContent = '…requesting';
+      try {
+        const r = await fetch('/api/airdrop?pubkey=' + pub, { method: 'POST' });
+        const j = await r.json();
+        if (j.ok) {
+          btn.textContent = '✓ sent';
+          setTimeout(() => { btn.textContent = '+1 SOL'; btn.disabled = false; }, 10000);
+          setTimeout(() => window.__refreshWallet?.(), 8000);
+        } else {
+          alert('Airdrop failed: ' + (j.error || 'unknown') + '\n\n' + (j.hint || ''));
+          btn.textContent = '+1 SOL'; btn.disabled = false;
+        }
+      } catch (e) {
+        alert('Airdrop failed: ' + e.message);
+        btn.textContent = '+1 SOL'; btn.disabled = false;
+      }
+    });
+  }
+})();
+
+// Patch global fetchWalletBalance (defined earlier in file) to include network
+(function patchWalletFetch() {
+  const orig = window.fetchWalletBalance;
+  if (!orig) return;
+  window.fetchWalletBalance = async function (pubkey) {
+    const nw = document.body.getAttribute('data-network') || 'devnet';
+    try {
+      const resp = await fetch('/api/wallet/' + pubkey + '?network=' + nw, { cache: 'no-store' });
+      if (!resp.ok) throw new Error('wallet ' + resp.status);
+      const w = await resp.json();
+      const tile = document.querySelector('.stats .stat:first-child');
+      if (tile) {
+        const v = tile.querySelector('.stat-value');
+        const s = tile.querySelector('.stat-delta');
+        v.textContent = '$' + (w.total_usd || 0).toFixed(2);
+        s.textContent = (w.sol_balance || 0).toFixed(3) + ' SOL · ' + (w.usdc_balance || 0).toFixed(2) + ' USDC · ' + nw;
+        s.className = 'stat-delta';
+      }
+    } catch (e) { console.error('balance fetch failed', e); }
+  };
+  window.__refreshWallet = () => {
+    const pub = document.body.getAttribute('data-wallet');
+    if (pub) window.fetchWalletBalance(pub);
+  };
 })();
 
 // Section switcher wiring (desktop pills + body[data-view] + mobile tabs sync)
