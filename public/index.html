@@ -3313,34 +3313,11 @@ updatePositionsHeader();
    Mobile tab routing — reset inline display, force each view's panels visible
    (overrides older section-chip JS that sets style.display=none)
    ============================================================ */
-@media (max-width: 1024px) {
-  /* Reset: clear any inline display rules set by section-chip filter */
-  body[data-view] .col > .panel { display: none !important; }
-
-  /* Chart tab — just the chart */
-  body[data-view="chart"] .col > [data-panel-id="chart"] { display: block !important; }
-
-  /* Alerts tab — opportunity scanner */
-  body[data-view="alerts"] .col > [data-panel-id="alerts"] { display: block !important; }
-
-  /* Trade tab — order ticket */
-  body[data-view="trade"] .col > [data-panel-id="open-trade"] { display: block !important; }
-
-  /* Positions tab — open positions + signal feed */
-  body[data-view="positions"] .col > [data-panel-id="positions"],
-  body[data-view="positions"] .col > [data-panel-id="signals"] { display: block !important; }
-
-  /* More tab — strategies + risk + equity + sentiment */
-  body[data-view="more"] .col > [data-panel-id="strategies"],
-  body[data-view="more"] .col > [data-panel-id="risk"],
-  body[data-view="more"] .col > [data-panel-id="equity"],
-  body[data-view="more"] .col > [data-panel-id="sentiment"] { display: block !important; }
-
-  /* Now 5 tabs instead of 4 */
-  .mobile-tabs { grid-template-columns: repeat(5, 1fr) !important; }
-  .m-tab { font-size: 11px !important; padding: 8px 2px !important; }
-  .m-tab svg { width: 22px !important; height: 22px !important; }
-}
+/* Legacy per-tab mobile routing was removed — it hid every panel */
+/* because the catch-all `body[data-view] .col > .panel { display:none }` */
+/* only had unhide rules for the OLD tab names (chart/trade/positions/ */
+/* more), not the new Markets/Trades/Accounts. The new data-section      */
+/* filtering further down in this file handles this correctly.           */
 </style>
 
 <script>
@@ -3661,8 +3638,7 @@ updatePositionsHeader();
   .news-title { font-size: 15.5px !important; font-weight: 700 !important; }
   .news-meta { font-size: 12.5px; }
   .news-tok { font-size: 11.5px; padding: 5px 9px; }
-  body[data-view="news"] .col > [data-panel-id="news"] { display: block !important; }
-  body[data-view="news"] .col > .panel:not([data-panel-id="news"]) { display: none !important; }
+  /* Legacy news-view routing removed */
   .mobile-tabs { grid-template-columns: repeat(6, 1fr) !important; }
   .m-tab { font-size: 11px !important; padding: 8px 2px !important; }
   .m-tab svg { width: 22px !important; height: 22px !important; }
@@ -4903,13 +4879,20 @@ OLD_BLOCK_END */
       const tag = t.origin === 'live'
         ? '<span class="origin-live">LIVE</span>'
         : '<span class="origin-seed">BACKTEST</span>';
+      const pnlSign = t.pnl_usd >= 0 ? '+' : '-';
+      const pnlUsdStr = pnlSign + '$' + Math.abs(t.pnl_usd).toFixed(4);
+      const pctStr = (t.pnl_pct >= 0 ? '+' : '') + t.pnl_pct.toFixed(2) + '%';
+      const cls = t.pnl_pct >= 0 ? 'pos' : 'neg';
       return `<tr class="hist-row">
         <td>${fmtTime(t.exit_time)} ${tag}</td>
         <td>${t.symbol}</td>
         <td><span class="tag ${t.side}">${t.side}</span></td>
         <td>$${t.entry.toFixed(2)}</td>
         <td>$${t.exit.toFixed(2)}</td>
-        <td style="text-align:right;" class="${t.pnl_pct >= 0 ? 'pos' : 'neg'}">${(t.pnl_pct >= 0 ? '+' : '') + t.pnl_pct.toFixed(2)}%</td>
+        <td style="text-align:right;" class="${cls}">
+          <div class="pnl-pct">${pctStr}</div>
+          <div class="pnl-usd">${pnlUsdStr}</div>
+        </td>
         <td><span class="tag ${t.outcome.toLowerCase()}">${t.outcome}</span></td>
       </tr>`;
     }).join('');
@@ -4934,26 +4917,35 @@ OLD_BLOCK_END */
   }
 
   async function run() {
-    let state = load();
-    if (!state || state.version !== 2) {
-      state = await seedFromBacktest();
-      save(state);
+    console.log('[paperTrader] boot');
+    let state;
+    try {
+      state = load();
+      if (!state || state.version !== 2) {
+        console.log('[paperTrader] seeding from backtest');
+        state = await seedFromBacktest();
+        save(state);
+      }
+      console.log('[paperTrader] state ready', state.trades.length, 'trades, equity $' + state.equity);
+    } catch (e) {
+      console.error('[paperTrader] seed failed', e);
+      state = { version: 2, startedAt: nowSec(), starting: STARTING, equity: STARTING,
+                trades: [], equityCurve: [{ time: nowSec(), equity: STARTING }], open: null, lastTick: nowSec() };
     }
-    render(state);
-    // Initial tick, then every TICK_MS
-    tick(state);
-    setInterval(() => tick(state), TICK_MS);
-
-    // Refresh render when wallet connects
-    new MutationObserver(() => render(state))
-      .observe(document.body, { attributes: true, attributeFilter: ['data-wallet'] });
-
-    // Expose for debugging: localStorage.removeItem('nomad_paper_v2') to reset
+    // Expose debug handles IMMEDIATELY so you can inspect even if render fails
     window.__paperState = () => state;
     window.__paperReset = () => { localStorage.removeItem(KEY); location.reload(); };
+
+    try { render(state); } catch (e) { console.error('[paperTrader] render failed', e); }
+    try { tick(state); } catch (e) { console.error('[paperTrader] first tick failed', e); }
+    setInterval(() => { try { tick(state); } catch (e) { console.error('[paperTrader] tick failed', e); } }, TICK_MS);
+
+    // Refresh render when wallet connects
+    new MutationObserver(() => { try { render(state); } catch (e) {} })
+      .observe(document.body, { attributes: true, attributeFilter: ['data-wallet'] });
   }
 
-  // Styles for live/backtest tags and open-pos indicator
+  // Styles for live/backtest tags, $ PnL, open-pos indicator, Jupiter-style mobile
   const style = document.createElement('style');
   style.textContent = `
     .origin-live { background: rgba(34,197,94,0.14); color: #22c55e;
@@ -4965,6 +4957,82 @@ OLD_BLOCK_END */
     .open-pos-indicator { font-size: 11px; color: #22c55e;
                           margin-top: 6px; font-weight: 600;
                           animation: mode-pulse 2s ease-in-out infinite; }
+
+    /* Per-trade P&L cell shows % above $ amount */
+    .hist-row .pnl-pct { font-weight: 600; }
+    .hist-row .pnl-usd { font-size: 10px; opacity: 0.75; font-weight: 500; margin-top: 1px; }
+
+    /* ============================================================ */
+    /* JUPITER-STYLE MOBILE: hero header per view, big touch, flow   */
+    /* ============================================================ */
+    @media (max-width: 1024px) {
+      .app {
+        max-width: 100vw !important;
+        padding-left: 14px !important;
+        padding-right: 14px !important;
+      }
+      /* Make section switcher sticky at the top so nav is always reachable */
+      .section-switcher {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        background: rgba(8, 4, 15, 0.92);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        margin-left: -14px !important;
+        margin-right: -14px !important;
+        padding: 10px 14px !important;
+        margin-bottom: 14px !important;
+      }
+      .ss-tab {
+        padding: 12px 8px !important;
+        grid-template-columns: 1fr !important;
+        grid-template-rows: auto auto !important;
+        justify-items: center;
+        gap: 2px !important;
+      }
+      .ss-tab svg {
+        grid-row: 1 !important;
+        width: 20px !important; height: 20px !important;
+      }
+      .ss-tab .ss-label { font-size: 12px !important; grid-row: 2 !important; }
+      .ss-tab .ss-hint { display: none !important; }
+
+      /* Hero: wallet balance tile goes wide at top of view */
+      .stats { gap: 8px !important; margin-bottom: 14px !important; }
+      .stats .stat { padding: 14px 16px !important; }
+      .stats .stat:first-child {
+        grid-column: 1 / -1;
+        background: linear-gradient(135deg, rgba(139,92,246,0.12), rgba(34,211,238,0.06));
+        border: 1px solid rgba(139,92,246,0.3);
+      }
+      .stats .stat:first-child .stat-value { font-size: 32px !important; }
+
+      /* Compact panels — Jupiter uses rounded cards with 14px gaps */
+      main > section.grid {
+        gap: 14px !important;
+      }
+      .col { gap: 14px !important; }
+      .panel {
+        padding: 14px 14px 16px !important;
+        border-radius: 16px !important;
+      }
+      .panel-header {
+        padding-bottom: 10px !important;
+        margin-bottom: 12px !important;
+        border-bottom: 1px solid rgba(255,255,255,0.05) !important;
+      }
+      .panel-title { font-size: 18px !important; line-height: 1.25 !important; }
+      .panel-desc { font-size: 12.5px !important; line-height: 1.5 !important; color: var(--text-dim) !important; }
+
+      /* Trade history table: compact + readable */
+      .hist-row td {
+        padding: 10px 6px !important;
+        font-size: 11.5px !important;
+      }
+      .hist-row td:first-child { max-width: 90px; }
+      .hist-row .pnl-usd { font-size: 9px !important; }
+    }
   `;
   document.head.appendChild(style);
 
